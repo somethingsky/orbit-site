@@ -3,93 +3,165 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#030812">
-  <meta name="description" content="Orbit Atlas — an interactive procedural 3D Earth orbital explorer.">
-  <title>近地轨道 · Orbit Atlas</title>
-  <link rel="stylesheet" href="./orbit.css?v=6">
+  <meta name="theme-color" content="#060b13">
+  <meta name="description" content="在真实距离比例下探索地月空间，并观测国际空间站、中国空间站和卫星的轨道。">
+  <title>太空3D实验室</title>
+  <link rel="icon" type="image/webp" href="./assets/andromeda.webp">
+  <link rel="stylesheet" href="./orbit.css?v=9">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 </head>
 <body>
-  <main id="viewport" aria-label="地球、月球与卫星粒子的交互式三维场景">
-    <div id="status" role="status" aria-live="polite">
-      <span class="loader-orbit"><i></i></span>
-      <span class="loading-title">正在初始化星图</span>
-      <span class="loading-subtitle">PREPARING ORBITAL ENVIRONMENT</span>
+  <main id="viewport" aria-label="地月与卫星三维观测">
+    <div id="status" class="loading" role="status">
+      <span class="loading-orbit" aria-hidden="true"></span>
+      <span>正在载入星图</span>
     </div>
+    <div id="markers" aria-hidden="true"></div>
 
     <div id="hud" hidden>
-      <header class="brand">
-        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <div>
-          <h1>近地轨道</h1>
-          <span class="brand-subtitle">ORBIT ATLAS <b>·</b> SPACE EXPLORER</span>
+      <header class="masthead">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><i></i></span>
+          <div>
+            <h1>太空3D实验室</h1>
+            <span class="brand-meta">SPACE 3D LABORATORY</span>
+          </div>
+        </div>
+        <div class="connection">
+          <button class="feed-button" id="sources-button" type="button" aria-haspopup="dialog">
+            <i id="feed-light" data-state="pending" aria-hidden="true"></i>
+            <span id="feed-status" role="status">正在读取轨道数据</span>
+          </button>
+          <span class="frame-name">地心坐标 <b>J2000</b></span>
         </div>
       </header>
 
-      <div class="system-status" aria-label="模拟系统状态">
-        <span class="live-indicator"></span>
-        <span>PROCEDURAL SIMULATION</span>
-        <span class="status-divider"></span>
-        <span><b id="header-object-count">098</b> OBJECTS</span>
-        <span class="status-divider celestial-divider"></span>
-        <span class="celestial-status">SUN · 7 PLANETS</span>
-      </div>
-
-      <aside class="overview-panel" aria-label="轨道概览">
-        <div class="panel-heading"><span class="panel-cross">+</span> ORBITAL OVERVIEW</div>
-        <div class="total-stat">
-          <strong id="object-total">098</strong>
-          <span>SIMULATED OBJECTS</span>
-        </div>
-        <div class="orbit-stats">
-          <div class="orbit-stat"><i class="orbit-dot leo"></i><span>LEO</span><b id="leo-count">062</b></div>
-          <div class="orbit-stat"><i class="orbit-dot meo"></i><span>MEO</span><b id="meo-count">020</b></div>
-          <div class="orbit-stat"><i class="orbit-dot geo"></i><span>GEO</span><b id="geo-count">016</b></div>
-        </div>
-        <div class="panel-foot"><span class="tiny-pulse"></span> LOCAL ORBIT MODEL</div>
-      </aside>
-
-      <aside id="satellite-info" class="detail-panel" role="status" hidden>
-        <div class="detail-heading"><span class="detail-signal"></span> SELECTED OBJECT</div>
-        <strong></strong>
-        <span class="detail-description"></span>
-        <div class="detail-foot"><span>SIMULATED TRAJECTORY</span><span>● ACTIVE</span></div>
-      </aside>
-
-      <div class="bottom-left-hint">
-        <span class="mouse-glyph"><i></i></span>
-        <span>DRAG TO ROTATE <b>·</b> SCROLL TO ZOOM</span>
-      </div>
-
-      <div class="bottom-controls">
-        <div class="toolbar" aria-label="场景控制">
-          <nav aria-label="轨道筛选">
-            <button data-orbit="all" aria-pressed="true">全部</button>
-            <button data-orbit="LEO" aria-pressed="false">LEO</button>
-            <button data-orbit="MEO" aria-pressed="false">MEO</button>
-            <button data-orbit="GEO" aria-pressed="false">GEO</button>
-          </nav>
-          <button id="orbit-toggle" class="tool-button" aria-pressed="true">轨道线 <span class="toggle-indicator"></span></button>
-          <button id="celestial-toggle" class="tool-button" aria-pressed="true">太阳系远景 <span class="toggle-indicator"></span></button>
-          <button id="auto-orbit" class="tool-button" aria-pressed="true">自动环绕 <span class="toggle-indicator"></span></button>
-          <button id="moon-view" class="tool-button" aria-label="平滑切换至月球视角">月球视角 <span aria-hidden="true">↗</span></button>
-          <button id="earth-view" class="tool-button primary-tool" aria-label="回到地球默认视角">地球视角 <span aria-hidden="true">↗</span></button>
-        </div>
-
-        <div class="playback-controls" aria-label="动画控制">
-          <span class="playback-label">SIMULATION</span>
-          <button id="play-toggle" class="play-button" aria-label="暂停动画"><span class="play-icon">Ⅱ</span><span class="play-text">暂停</span></button>
-          <div class="speed-control" aria-label="动画速度">
-            <button data-speed="0.5" aria-pressed="false">0.5×</button>
-            <button data-speed="1" aria-pressed="true">1×</button>
-            <button data-speed="3" aria-pressed="false">3×</button>
+      <aside class="view-panel hud-panel" aria-label="观测控制">
+        <h2>观测视角</h2>
+        <nav class="views" aria-label="相机视角">
+          <button type="button" data-view="earth" aria-pressed="true"><i class="view-glyph earth-glyph" aria-hidden="true"></i><span>地球</span><small>EARTH</small></button>
+          <button type="button" data-view="moon" aria-pressed="false"><i class="view-glyph moon-glyph" aria-hidden="true"></i><span>月球</span><small>MOON</small></button>
+          <button type="button" data-view="system" aria-pressed="false"><i class="view-glyph system-glyph" aria-hidden="true"></i><span>地月全景</span><small>EARTH–MOON</small></button>
+        </nav>
+        <button type="button" id="layers-toggle" class="mobile-control" aria-expanded="false" aria-controls="layers">图层</button>
+        <section id="layers" class="layers" aria-label="场景图层">
+          <h3>图层</h3>
+          <div>
+            <button type="button" id="orbit-toggle" class="layer-button" aria-pressed="true">轨道线</button>
+            <button type="button" id="labels-toggle" class="layer-button" aria-pressed="true">目标标记</button>
+            <button type="button" id="celestial-toggle" class="layer-button" aria-pressed="true">太阳系远景</button>
+            <button type="button" id="meteor-toggle" class="layer-button" aria-pressed="true">流星</button>
+            <button type="button" id="auto-orbit" class="layer-button" aria-pressed="false">自动环绕</button>
           </div>
-        </div>
+        </section>
+      </aside>
+
+      <button type="button" id="readouts-toggle" class="mobile-control open-readouts" aria-expanded="false" aria-controls="readouts">遥测与卫星</button>
+      <div class="readouts" id="readouts">
+        <section class="hud-panel telemetry" aria-labelledby="telemetry-title">
+          <div class="panel-header">
+            <h2 id="telemetry-title">地月遥测</h2>
+            <button type="button" id="readouts-close" class="mobile-control close-readouts" aria-label="关闭遥测与卫星">×</button>
+            <button type="button" id="clear-track" class="close-track" aria-label="退出卫星跟踪" hidden>×</button>
+          </div>
+
+          <div id="system-telemetry">
+            <div class="major-reading">
+              <span>地月中心距</span>
+              <div><strong id="moon-distance">—</strong> <small>km</small></div>
+            </div>
+            <div class="baseline" aria-hidden="true"><i></i><i></i><i></i></div>
+            <dl class="metrics">
+              <div><dt>月面照明</dt><dd id="moon-light">—</dd></div>
+              <div><dt>日地距离</dt><dd id="sun-distance">—</dd></div>
+            </dl>
+          </div>
+
+          <div id="satellite-telemetry" hidden>
+            <div class="track-name"><strong id="track-name"></strong><span id="track-id"></span></div>
+            <div class="major-reading">
+              <span>地表高度</span>
+              <div><strong id="track-altitude">—</strong> <small>km</small></div>
+            </div>
+            <dl class="metrics">
+              <div><dt>速度</dt><dd id="track-speed">—</dd></div>
+              <div><dt>周期</dt><dd id="track-period">—</dd></div>
+              <div><dt>星下点</dt><dd id="track-location">—</dd></div>
+            </dl>
+            <div class="track-source"><span id="track-source"></span><time id="track-epoch"></time></div>
+          </div>
+        </section>
+
+        <section class="hud-panel tracking" aria-labelledby="tracking-title">
+          <div class="panel-header">
+            <h2 id="tracking-title">卫星追踪</h2>
+            <span id="track-count" class="object-count"></span>
+          </div>
+          <nav class="orbit-filters" aria-label="轨道筛选">
+            <button type="button" data-orbit="all" aria-pressed="true">全部</button>
+            <button type="button" data-orbit="LEO" aria-pressed="false" title="低地轨道"><i></i>LEO</button>
+            <button type="button" data-orbit="MEO" aria-pressed="false" title="中地轨道"><i></i>MEO</button>
+            <button type="button" data-orbit="GEO" aria-pressed="false" title="地球同步轨道"><i></i>GEO</button>
+          </nav>
+          <div class="station-list">
+            <button type="button" data-satellite="25544" aria-pressed="false" disabled><i aria-hidden="true"></i><span>国际空间站</span><small>ISS</small></button>
+            <button type="button" data-satellite="48274" aria-pressed="false" disabled><i aria-hidden="true"></i><span>中国空间站</span><small>CSS</small></button>
+          </div>
+          <select id="satellite-picker" aria-label="从目录选择卫星">
+            <option value="">选择卫星</option>
+          </select>
+          <p id="orbit-message" role="status" hidden></p>
+        </section>
       </div>
+
+      <div class="scale" aria-label="相机焦平面比例尺">
+        <div><span id="scale-value"></span><span>焦平面比例尺</span></div>
+        <i id="scale-line" aria-hidden="true"></i>
+      </div>
+      <div class="time-console">
+        <section id="history-panel" class="history-panel hud-panel" aria-label="卫星历史回放" hidden>
+          <div class="history-heading">
+            <span>卫星历史回放</span>
+            <label><span>跳转 UTC</span><input id="history-date" type="datetime-local" step="60"></label>
+          </div>
+          <input id="history-range" type="range" min="0" max="0" value="0" step="1" aria-label="历史时间轴">
+          <div class="history-ends"><time id="history-start"></time><span>现在</span></div>
+          <p id="history-error" role="status" hidden>历史档案暂时无法读取。</p>
+        </section>
+        <footer class="time-dock hud-panel" aria-label="观测时间控制">
+          <button id="history-toggle" class="time-button" type="button" aria-expanded="false" aria-controls="history-panel">回放</button>
+          <button id="play-toggle" class="play-button" type="button" aria-label="暂停时间"><i aria-hidden="true"></i><span>暂停</span></button>
+          <div class="clock"><time id="sim-time"></time> <span>UTC</span></div>
+          <select id="time-speed" aria-label="回放倍率" disabled>
+            <option value="1">1×</option>
+            <option value="60">60×</option>
+            <option value="600">600×</option>
+            <option value="3600">3600×</option>
+            <option value="21600">21600×</option>
+          </select>
+          <button id="time-now" class="time-button" type="button">回到现在</button>
+        </footer>
+      </div>
+      <div class="navigation-hint">拖动旋转 · 滚动缩放</div>
     </div>
     <noscript>请开启 JavaScript 查看三维星图。</noscript>
   </main>
-  <script src="./vendor/gsap.min.js" defer></script>
-  <script type="module" src="./orbit.js?v=7"></script>
+
+  <dialog id="sources-dialog" aria-labelledby="sources-title">
+    <form method="dialog"><button type="submit" aria-label="关闭数据与比例说明">×</button></form>
+    <h2 id="sources-title">数据与比例</h2>
+    <dl>
+      <dt>真实距离与天体尺寸</dt>
+      <dd>同一场景单位代表 1,000 km。太阳和其他行星保持实际距离，镜头在地月附近活动。目标标记采用固定屏幕尺寸，便于辨认远处天体。</dd>
+      <dd><a href="https://github.com/cosinekitty/astronomy" target="_blank" rel="noopener">Astronomy Engine</a> · <a href="https://ssd.jpl.nasa.gov/planets/phys_par.html" target="_blank" rel="noopener">NASA JPL 行星参数</a></dd>
+      <dt>卫星轨道</dt>
+      <dd>历史回放选用当时或更早的有效轨道根数，通过 SGP4 重建位置。回放覆盖近 90 天，缺少有效根数的目标会暂时隐藏。实时观测优先读取服务器更新的 CelesTrak 数据。</dd>
+      <dd><a href="https://satchecker.readthedocs.io/en/latest/tools_data_access.html" target="_blank" rel="noopener">IAU CPS SatChecker 历史档案</a> · <a href="https://www.space-track.org/documentation" target="_blank" rel="noopener">USSPACECOM / Space-Track</a> · <a href="https://celestrak.org/NORAD/documentation/gp-data-formats.php" target="_blank" rel="noopener">CelesTrak</a> · <a href="https://github.com/shashwatak/satellite-js" target="_blank" rel="noopener">satellite.js</a></dd>
+      <dt>星空</dt>
+      <dd>星图与仙女座沿用「轨道实验室」的 NASA 贴图，流星是视觉效果。</dd>
+      <dd><a href="https://svs.gsfc.nasa.gov/4851/" target="_blank" rel="noopener">NASA 深空星图</a> · <a href="https://science.nasa.gov/photojournal/andromeda-galaxy/" target="_blank" rel="noopener">NASA 仙女座星系</a></dd>
+    </dl>
+  </dialog>
+  <script type="module" src="./orbit.js?v=9"></script>
 </body>
 </html>

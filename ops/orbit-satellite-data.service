@@ -1,0 +1,17 @@
+[Unit]
+Description=Collect orbital elements for the Space 3D Laboratory
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=orbit-data
+Group=orbit-data
+StateDirectory=orbit-satellite-data
+StateDirectoryMode=0755
+ExecStart=/usr/bin/python3 /opt/orbit-site/ops/collect_satellites.py --output /var/lib/orbit-satellite-data/satellite-history.json
+TimeoutStartSec=2min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

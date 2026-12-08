@@ -1,44 +1,50 @@
-# Orbit Atlas · Cinematic v4
+# 太空3D实验室
 
-本版本基于 Cinematic v3 继续改造，重点是修正深空背景与太阳系远景的空间层次。
+以地心为原点的交互式观测台。可以查看地球和月球特写、地月全景，以及国际空间站、中国空间站、GPS 和气象卫星的航迹。
 
-## 本轮改造
+## 本地运行
 
-### 深空背景
-- 星点数量从 7,200 增加到 22,000，增加不同亮度、色温和闪烁相位。
-- 星点与尘埃层移至远景球壳，避免近景漂浮颗粒造成“模糊灰尘”观感。
-- 星云使用三层程序化纹理面片，具有不同深度、漂移速度和视差。
-- 背景星云噪声加入更高频细节与暗尘埃带，减少整片紫色雾团。
+在仓库目录启动静态服务：
 
-### 太阳系空间关系
-- 太阳保持在原有照明方向，地球仍是交互场景原点。
-- 七大行星按水星、金星、火星、木星、土星、天王星、海王星的真实轨道顺序排布。
-- 行星轨道半径使用 `a = EarthSunDistance * AU^0.58` 的视觉压缩映射，并加入各行星近似轨道离心率计算瞬时半径，保留轨道顺序、偏心趋势和距离层次，不是线性真实比例。
-- 行星沿共同的黄道参考平面布置，并加入小幅轨道倾角。
-- 土星环绑定在土星模型上，随行星一起移动。
-- 远景裁剪距离扩展，允许外行星留在场景中。
-
-### 地月与流星
-- 月球轨道从约 6–7 个场景单位扩大到约 14–15 个场景单位，视觉上与地球明显分离。
-- 月球仍采用压缩距离，方便地月局部镜头探索；不是 1:1 天文比例。
-- 移除近镜头流星层。流星只在远景壳层生成，速度和出现间隔随机，不再穿越地球附近。
-
-### 地球光照
-- 太阳方向与远景太阳坐标保持一致。
-- 加强昼夜交界的金色散射带与上层琥珀色辉光。
-- 增强云层阴影和云边缘银色散射。
-
-## 运行
-在项目目录运行：
-
-```bash
-python3 -m http.server 8080
+```powershell
+python -m http.server 8766 --bind 127.0.0.1
 ```
 
-浏览器打开 `http://localhost:8080/`。
+打开 [本地预览](http://127.0.0.1:8766/)。页面使用 ES 模块和 WebGL 2。
 
-## 科学比例说明
-这是以地球为中心的沉浸式局部探索场景。行星轨道顺序与距离层次遵循 AU 递增关系，但为了让远景天体可见，使用幂函数压缩距离并适度放大行星显示半径。月球轨道也进行了压缩。行星相位是固定的演示布局，轨道速度按开普勒第三定律的相对关系近似设置，不是当前日期的精确星历；卫星位置仍为程序模拟。星云、恒星分布与流星属于艺术化背景，不代表真实天空地图或流星事件。
+## 观测与回放
 
-## 验证
-已进行 JavaScript 语法检查、项目资源路径与 ZIP 完整性检查。尚未在真实 GPU/WebGL 浏览器中完成视觉回归测试。
+- 拖动旋转，滚轮或双指缩放。用「地月全景」同时查看地球和月球，或从右侧目录选择卫星。HUD 显示地月中心距、月相照明、日地距离和焦平面比例尺。
+- 打开「回放」后拖动时间轴，或输入 UTC 日期与时间。跳转后停在所选时间，点击播放可用 600× 等倍率回看。回放推进到当前时刻时恢复实时观测。
+- 卫星遥测显示 NORAD 编号、地表高度、速度、周期、星下点、数据来源和根数历元。历史回放用当时或更早的根数经 SGP4 重建位置。低轨目标允许向后查找最近三天的根数，中轨与同步轨道允许七天。缺少有效根数的时段会隐藏对应目标。
+- 太阳、行星、地月和卫星坐标统一使用 1 场景单位 = 1,000 km。背景行星和地月自转、公转均按所选时间计算。目标标记采用固定屏幕尺寸。[Astronomy Engine](https://github.com/cosinekitty/astronomy) · [NASA JPL 行星参数](https://ssd.jpl.nasa.gov/planets/phys_par.html)
+
+## 数据与来源
+
+随站文件 `data/satellite-history.json` 保存了 29 个目标的 7,061 条不同历元的公开轨道根数。历史数据通过 IAU CPS SatChecker 获取，原始 GP 数据来自 USSPACECOM / Space-Track 与 CelesTrak。文件转换成紧凑的 OMM 字段记录，并按 NORAD 编号和历元去重。[IAU CPS SatChecker](https://satchecker.readthedocs.io/en/latest/tools_data_access.html) · [USSPACECOM / Space-Track 数据说明](https://www.space-track.org/documentation) · [CelesTrak GP 接口](https://celestrak.org/NORAD/documentation/gp-data-formats.php) · [satellite.js](https://github.com/shashwatak/satellite-js)
+
+网页通过同源的 `data/satellite-history.json` 读取档案。VPS 定时更新后，实时观测优先使用其近期轨道根数。静态预览也能回放随站历史，并用 CelesTrak 接口或浏览器缓存补充当前数据。[CelesTrak 使用说明](https://celestrak.org/usage-policy.php)
+
+## VPS 上的定时抓取
+
+用 Python 3 标准库抓取三个 CelesTrak CSV 分组，归档这 29 个目标的公开 OMM 根数。采集器按历元去重，保留最近 98 天供网页滚动回放近 90 天，并用原子替换发布 JSON。上游失败时保留此前有效数据。systemd 每六小时执行一次，日志包含各分组结果。
+
+1. 把仓库置于 `/opt/orbit-site`，让采集账户可读。创建系统账户 `orbit-data`，复制 `ops/` 下的 service 和 timer 到 `/etc/systemd/system/`。
+2. 执行 `systemctl daemon-reload`，用 `systemctl start orbit-satellite-data.service` 首次收集，然后执行 `systemctl enable --now orbit-satellite-data.timer`。
+3. 用 `journalctl -u orbit-satellite-data.service -n 30` 核对抓取结果。确认 `/var/lib/orbit-satellite-data/satellite-history.json` 已生成，再把这个文件映射到站点同源地址 `/data/satellite-history.json`。
+
+Nginx 可在对应 HTTPS 站点的 `server` 块内添加：
+
+```nginx
+location = /data/satellite-history.json {
+    alias /var/lib/orbit-satellite-data/satellite-history.json;
+    default_type application/json;
+    add_header Cache-Control "public, max-age=300";
+}
+```
+
+如果需要重建历史种子，可在仓库目录运行 `python3 ops/collect_satellites.py --backfill --output data/satellite-history.json`。定时器的常规运行只抓取最新根数。
+
+## 贴图与大气层
+
+地球继续使用原项目的昼面、夜面和云图。大气着色按视线在大气内穿过的距离和受光情况计算，保留明亮的蓝色地球边缘、柔和外晕及日落暖色。星图、仙女座贴图和流星表现来自原「轨道实验室」的视觉方案。[轨道实验室](https://orbital-lab-earth-moon.boomingcandy8.chatgpt.site/) · [NASA 深空星图](https://svs.gsfc.nasa.gov/4851/) · [NASA 仙女座星系](https://science.nasa.gov/photojournal/andromeda-galaxy/)
