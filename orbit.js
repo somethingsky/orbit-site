@@ -132,7 +132,8 @@ async function init() {
 
   const sky = createSky(stars, galaxy, reduced);
   const solar = createSolarScene();
-  const catalog = new SatelliteCatalog(elements, archive);
+  const serverOnly = document.querySelector('meta[name="satellite-data"]')?.content === 'server';
+  const catalog = new SatelliteCatalog(elements, archive, { serverOnly });
   const satellites = createSatelliteLayer(scene, catalog, dpr);
   const clock = simulationClock();
 
@@ -553,11 +554,14 @@ async function init() {
     const active = SATELLITES.filter(object => catalog.states.has(object.id));
     const filteredCount = active.filter(satellites.matches).length;
     const online = active.filter(object => catalog.records.get(object.id).source === 'online').length;
-    const fromServer = active.some(object => catalog.records.get(object.id).source === 'server');
+    const fromServer = active.filter(object => catalog.records.get(object.id).source === 'server' &&
+      catalog.recentServerFeed(object.group)).length;
     const hasCache = active.some(object => catalog.records.get(object.id).source === 'cache');
     const dataStatus = clock.replay ? '历史回放' :
-      fromServer ? 'VPS 轨道数据' : catalog.loading ? '正在同步根数' :
-      !active.length ? '轨道数据不可用' : online === active.length ? 'CelesTrak 在线' : online ? '部分在线根数' :
+      catalog.loading ? '正在同步根数' : !active.length ? '轨道数据不可用' :
+      fromServer ? fromServer === active.length ? 'VPS 轨道数据' : 'VPS 部分更新' :
+      serverOnly && catalog.archivedAt ? 'VPS 历史档案' :
+      online === active.length ? 'CelesTrak 在线' : online ? '部分在线根数' :
       hasCache ? '浏览器缓存' : '内置轨道档案';
     setText(byId('feed-status'), dataStatus);
     byId('feed-light').dataset.state = clock.replay ? 'history' :

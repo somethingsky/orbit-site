@@ -138,9 +138,10 @@ export class SatelliteCatalog {
   live = new Set();
   revision = 0;
 
-  constructor(snapshot, archive) {
+  constructor(snapshot, archive, { serverOnly = false } = {}) {
     this.snapshot = snapshot ?? {};
-    this.cache = Object.fromEntries(Object.keys(groups).map(group => [group, readCache(group)]));
+    this.serverOnly = serverOnly;
+    this.cache = Object.fromEntries(Object.keys(groups).map(group => [group, serverOnly ? {} : readCache(group)]));
     if (!this.setArchive(archive)) this.merge();
   }
 
@@ -190,7 +191,7 @@ export class SatelliteCatalog {
   }
 
   async refresh() {
-    if (this.loading) return;
+    if (this.serverOnly || this.loading) return;
     const now = Date.now();
     const pending = Object.keys(groups).filter(group =>
       !this.recentServerFeed(group, now) &&

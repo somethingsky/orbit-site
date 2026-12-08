@@ -23,27 +23,7 @@ python -m http.server 8766 --bind 127.0.0.1
 
 随站文件 `data/satellite-history.json` 保存了 29 个目标的 7,061 条不同历元的公开轨道根数。历史数据通过 IAU CPS SatChecker 获取，原始 GP 数据来自 USSPACECOM / Space-Track 与 CelesTrak。文件转换成紧凑的 OMM 字段记录，并按 NORAD 编号和历元去重。[IAU CPS SatChecker](https://satchecker.readthedocs.io/en/latest/tools_data_access.html) · [USSPACECOM / Space-Track 数据说明](https://www.space-track.org/documentation) · [CelesTrak GP 接口](https://celestrak.org/NORAD/documentation/gp-data-formats.php) · [satellite.js](https://github.com/shashwatak/satellite-js)
 
-网页通过同源的 `data/satellite-history.json` 读取档案。VPS 定时更新后，实时观测优先使用其近期轨道根数。静态预览也能回放随站历史，并用 CelesTrak 接口或浏览器缓存补充当前数据。[CelesTrak 使用说明](https://celestrak.org/usage-policy.php)
-
-## VPS 上的定时抓取
-
-用 Python 3 标准库抓取三个 CelesTrak CSV 分组，归档这 29 个目标的公开 OMM 根数。采集器按历元去重，保留最近 98 天供网页滚动回放近 90 天，并用原子替换发布 JSON。上游失败时保留此前有效数据。systemd 每六小时执行一次，日志包含各分组结果。
-
-1. 把仓库置于 `/opt/orbit-site`，让采集账户可读。创建系统账户 `orbit-data`，复制 `ops/` 下的 service 和 timer 到 `/etc/systemd/system/`。
-2. 执行 `systemctl daemon-reload`，用 `systemctl start orbit-satellite-data.service` 首次收集，然后执行 `systemctl enable --now orbit-satellite-data.timer`。
-3. 用 `journalctl -u orbit-satellite-data.service -n 30` 核对抓取结果。确认 `/var/lib/orbit-satellite-data/satellite-history.json` 已生成，再把这个文件映射到站点同源地址 `/data/satellite-history.json`。
-
-Nginx 可在对应 HTTPS 站点的 `server` 块内添加：
-
-```nginx
-location = /data/satellite-history.json {
-    alias /var/lib/orbit-satellite-data/satellite-history.json;
-    default_type application/json;
-    add_header Cache-Control "public, max-age=300";
-}
-```
-
-如果需要重建历史种子，可在仓库目录运行 `python3 ops/collect_satellites.py --backfill --output data/satellite-history.json`。定时器的常规运行只抓取最新根数。
+网页从同源档案读取历史根数。静态预览也能回放随站历史，并用 CelesTrak 接口或浏览器缓存补充当前数据。[CelesTrak 使用说明](https://celestrak.org/usage-policy.php)
 
 ## 贴图与大气层
 
