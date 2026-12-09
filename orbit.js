@@ -542,7 +542,7 @@ async function init() {
 
   const sourceLabels = {
     online: 'CelesTrak 在线根数', cache: 'CelesTrak 浏览器缓存', snapshot: 'CelesTrak 内置快照',
-    satchecker: 'IAU CPS SatChecker 历史根数', archive: 'CelesTrak 历史存档', server: 'CelesTrak · VPS 更新',
+    satchecker: 'IAU CPS SatChecker 历史根数', archive: 'CelesTrak 历史存档', server: 'CelesTrak · VPS 周度采集',
   };
   const degrees = (angle, positive, negative) => (Math.abs(angle) / DEG).toFixed(1) + '°' + (angle < 0 ? negative : positive);
 
@@ -559,7 +559,7 @@ async function init() {
     const hasCache = active.some(object => catalog.records.get(object.id).source === 'cache');
     const dataStatus = clock.replay ? '历史回放' :
       catalog.loading ? '正在同步根数' : !active.length ? '轨道数据不可用' :
-      fromServer ? fromServer === active.length ? 'VPS 轨道数据' : 'VPS 部分更新' :
+      fromServer ? fromServer === active.length ? 'VPS 周度根数' : 'VPS 部分更新' :
       serverOnly && catalog.archivedAt ? 'VPS 历史档案' :
       online === active.length ? 'CelesTrak 在线' : online ? '部分在线根数' :
       hasCache ? '浏览器缓存' : '内置轨道档案';

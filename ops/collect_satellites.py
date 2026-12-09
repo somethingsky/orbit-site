@@ -128,10 +128,13 @@ def backfill(series, now, response_cache):
 
 
 def refresh(series, groups, feeds, attempts, now):
+    week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     for group, ids in groups.items():
         last = attempts.get(group)
-        if last and now - utc_date(last) < MIN_REFRESH:
-            continue
+        if last:
+            attempted_at = utc_date(last)
+            if attempted_at >= week_start or now - attempted_at < MIN_REFRESH:
+                continue
         attempts[group] = now.isoformat()
         try:
             query = urlencode(dict(GROUP=group, FORMAT="CSV"))

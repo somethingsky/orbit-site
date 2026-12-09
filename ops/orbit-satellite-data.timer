@@ -1,8 +1,8 @@
 [Unit]
-Description=Refresh the Space 3D Laboratory orbital archive four times a day
+Description=Refresh the Space 3D Laboratory orbital archive weekly
 
 [Timer]
-OnCalendar=*-*-* 00,06,12,18:17:00 UTC
+OnCalendar=Mon *-*-* 00:17:00 UTC
 RandomizedDelaySec=10min
 Persistent=true
 

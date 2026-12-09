@@ -40,8 +40,11 @@ const INPUTS = [
   'MEAN_ANOMALY', 'BSTAR', 'MEAN_MOTION_DOT', 'MEAN_MOTION_DDOT',
 ];
 const REFRESH = 2 * 60 * 60_000;
-const VALIDITY = 7 * DAY;
-const SERVER_MAX_AGE = 8 * 60 * 60_000;
+const WEEK = 7 * DAY;
+const HISTORICAL_LEO_MAX_AGE = 3 * DAY;
+// Weekly elements can already be a few days past their epoch when collected.
+const WEEKLY_ELEMENT_MAX_AGE = WEEK + 3 * DAY;
+const SERVER_MAX_AGE = WEEK + DAY;
 const cacheKey = group => 'space-3d-lab-gp-v1-' + group;
 
 function readCache(group) {
@@ -180,7 +183,8 @@ export class SatelliteCatalog {
         const paired = row && {
           row, epoch: epochOf(row), source: cached.has(row) ? this.live.has(id) ? 'online' : 'cache' : 'snapshot',
         };
-        const usePast = past && (!paired || past.epoch > paired.epoch || (server && past.epoch === paired.epoch));
+        const preferArchive = server || (this.serverOnly && past?.source === 'archive');
+        const usePast = past && (!paired || past.epoch > paired.epoch || (preferArchive && past.epoch === paired.epoch));
         const record = usePast ? { ...past, source: server ? 'server' : past.source } : paired;
         if (!record) continue;
         const previous = this.latest.get(id);
@@ -236,7 +240,8 @@ export class SatelliteCatalog {
         const archived = atOrBefore(this.history.get(id) ?? [], time);
         element = latest && latest.epoch <= time && (!archived || latest.epoch > archived.epoch) ? latest : archived;
       }
-      const limit = replay && orbit === 'LEO' ? 3 * DAY : VALIDITY;
+      const weekly = this.serverOnly && (element?.source === 'server' || element?.source === 'archive');
+      const limit = weekly ? WEEKLY_ELEMENT_MAX_AGE : replay && orbit === 'LEO' ? HISTORICAL_LEO_MAX_AGE : WEEK;
       if (!element || Math.abs(time - element.epoch) > limit) {
         if (this.records.delete(id)) this.revision++;
         continue;
