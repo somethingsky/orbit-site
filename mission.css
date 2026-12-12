@@ -47,6 +47,11 @@
 }
 #mission kbd { margin-left: 9px; color: #8ea9c2; }
 #mission button:hover, #mission button[aria-pressed=true] { border-color: #ffba7aab; color: #ffe4bf; background: #341e14e0; }
+#mission [data-music] { white-space: nowrap; }
+#mission [data-music][aria-pressed=true] { color: var(--signal); border-color: #ffad6666; background: #281c18b3; }
+.ex-track { display: flex; gap: 9px; align-items: center; color: #dfb99b; }
+#mission [data-music-time] { color: var(--metal); font-variant-numeric: tabular-nums; }
+#mission [data-music-time]:empty { display: none; }
 #mission .ex-primary {
   background: var(--signal); color: #231006; border: 1px solid #ffce9a; font-weight: 700;
   min-height: 44px; padding: 8px 35px; font-size: 15px; letter-spacing: .12em; margin-top: 5px;
@@ -104,7 +109,7 @@
   .ex-wordmark small { font-size: 10px; }
   .ex-actions { gap: 5px; }
   #mission button { font-size: 12px; padding: 5px 9px; }
-  #mission kbd, #mission footer span:last-child { display: none; }
+  #mission kbd, #mission footer > span:last-child { display: none; }
   .ex-stats { top: calc(var(--top) + 64px); width: 168px; }
   .ex-grid { gap: 4px; font-size: 11px; }
   .ex-grid strong { font-size: 11px; }
@@ -147,4 +152,14 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ex-terminal { animation: none; }
+}
+@media (max-width: 550px) {
+  .ex-wordmark { font-size: 0; letter-spacing: 0; }
+  .ex-wordmark b { font-size: 11px; letter-spacing: .07em; }
+  .ex-wordmark small, #mission [data-music-time] { display: none; }
+}
+@media (max-width: 365px) {
+  .ex-wordmark { display: none; }
+  .ex-actions { width: 100%; justify-content: flex-end; }
+  #mission [data-music] { margin-right: auto; }
 }

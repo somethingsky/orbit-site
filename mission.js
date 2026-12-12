@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createExodus } from './exodus.js';
+import { setupMusic } from './mission-music.js';
 
 import { flights, logbook, intro, flightFrame } from './flight-log.js';
 
@@ -8,7 +9,8 @@ const markup = `
     <div class="ex-wordmark"><i></i> PROJECT <b>EXODUS</b><small>启航计划　 /　科幻模拟</small></div>
     <div class="ex-actions">
       <button data-auto hidden>暂停巡航</button>
-      <button data-sound aria-pressed="false">声音 关</button>
+      <button data-music aria-pressed="true" title="启动模拟时播放阿鲲《开启新征程》，可随时暂停或继续">♫ 原声 开</button>
+      <button data-sound aria-pressed="false" title="发动机音效与普通话播报">音效 关</button>
       <button data-exit>退出模拟 <kbd>Esc</kbd></button>
     </div>
   </header>
@@ -38,7 +40,11 @@ const markup = `
     <button data-skip>跳过运镜</button>
     <nav aria-label="按年份查看启航档案"></nav>
   </section>
-  <footer><span>虚构模拟 · 距离与航线为示意</span><span data-help>观测时间已冻结</span></footer>
+  <footer>
+    <span>虚构模拟 · 距离与航线为示意</span>
+    <div class="ex-track"><span data-music-status role="status"></span><span data-music-time></span></div>
+    <span data-help>观测时间已冻结</span>
+  </footer>
 `;
 
 function soundscape() {
@@ -140,7 +146,7 @@ export async function openMission(options) {
   if (!document.getElementById('mission-style')) {
     const css = document.createElement('link');
     css.id = 'mission-style';
-    css.href = new URL('./mission.css?v=13', import.meta.url);
+    css.href = new URL('./mission.css?v=15', import.meta.url);
     css.rel = 'stylesheet';
     document.head.append(css);
     await new Promise((resolve, reject) => {
@@ -156,6 +162,7 @@ export async function openMission(options) {
   root.innerHTML = markup;
   document.getElementById('viewport').append(root);
   const el = sel => root.querySelector(sel);
+  const music = setupMusic(root);
   const write = (sel, text) => {
     const element = el(sel);
     if (element.textContent !== text) element.textContent = text;
@@ -211,10 +218,10 @@ export async function openMission(options) {
   el('[data-exit]').onclick = leave;
   el('[data-sound]').onclick = event => {
     const on = audio.toggle(phase);
-    event.currentTarget.textContent = on == null ? '声音不可用' : on ? '声音 开' : '声音 关';
+    event.currentTarget.textContent = on == null ? '音效不可用' : on ? '音效 开' : '音效 关';
     event.currentTarget.setAttribute('aria-pressed', String(!!on));
   };
-  el('[data-start]').onclick = () => go('elevator');
+  el('[data-start]').onclick = () => { music.start(); go('elevator'); };
   el('[data-ignite]').onclick = () => go('ignite');
   el('[data-skip]').onclick = () => go(['lunar','elevator'].includes(phase) ? 'ready' : 'voyage', true);
   go('standby');
@@ -268,6 +275,7 @@ export async function openMission(options) {
       active = false;
       document.removeEventListener('keydown', keydown, true);
       controls.removeEventListener('start', manualCamera);
+      music.stop();
       root.remove();
       audio.stop();
       post?.dispose();
