@@ -17,6 +17,7 @@ const { DAY, EARTH_RADIUS, bodyRotation, helioPosition } = await import('../astr
 const { SatelliteCatalog, SATELLITES } = await import('../satellites.js');
 const { createSatelliteLayer } = await import('../satellite-layer.js');
 const { findEvents } = await import('../timeline.js');
+const { stationFootprint } = await import('../station-view.js');
 const archive = json('data/satellite-history.json');
 const catalog = () => new SatelliteCatalog(json('assets/satellites.json'), archive, { serverOnly: true });
 const date = new Date('2026-11-25T23:24:00Z');
@@ -102,12 +103,19 @@ test('both stations switch between metre-scale models, orbital and rotating grou
   assert.equal(root.visible, false);
 });
 
-test('highlights find a city crossing, both shadow transitions and two lunar events', async () => {
+test('highlights select sunlit coast and night views, a city, both shadow transitions and lunar events', async () => {
   const c = catalog(), now = Date.parse('2026-12-08T16:00:00Z');
   const events = await findEvents(c, now);
-  assert.equal(events.length, 5);
+  assert.equal(events.length, 7);
   assert.deepEqual(events.filter(e => !e.id).map(e => e.view).sort(), ['moon', 'system']);
-  assert.equal(events.find(e => e.id === 48274).follow, 'ground');
+  assert.equal(events.find(e => e.follow === 'ground').id, 48274);
+  assert.deepEqual(events.slice(0,2).map(e => e.follow), ['window','chase']);
+  for (const {id, at, start, speed, follow} of events.slice(0,2)) {
+    assert.equal(speed, 1);
+    assert.equal(at - start, 15000);
+    const spot = stationFootprint(c.sample(id, at), follow, new Date(at));
+    assert.ok(follow === 'window' ? spot.light >= .32 : spot.light <= -.32);
+  }
   const shadow = time => {
     const { position } = c.sample(25544, time);
     const sun = helioPosition('Earth', new Date(time)).negate().normalize();
@@ -118,7 +126,7 @@ test('highlights find a city crossing, both shadow transitions and two lunar eve
     assert.ok(e.start < e.at && e.at <= now && e.start >= now - 90 * DAY && e.speed > 0);
     if (!e.id) continue;
     for (let t = e.start; t <= e.at; t += 60_000) assert.ok(c.sample(e.id, t));
-    if (e.id === 25544) {
+    if (e.id === 25544 && e.speed === 60) {
       assert.notEqual(shadow(e.at), shadow(e.at + 1000));
       transitions.push(shadow(e.at));
     }

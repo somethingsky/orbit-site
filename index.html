@@ -14,7 +14,11 @@
   <script type="importmap">{"imports":{
     "three":"./vendor/three.module.js",
     "./satellites.js":"./satellites.js?v=12", "./satellite-layer.js":"./satellite-layer.js?v=12",
-    "./bodies.js":"./bodies.js?v=12", "./sky.js":"./sky.js?v=12"
+    "./bodies.js":"./bodies.js?v=13", "./sky.js":"./sky.js?v=12",
+    "./earth-detail.js":"./earth-detail.js?v=13", "./observatory.js":"./observatory.js?v=13",
+    "./timeline.js":"./timeline.js?v=13", "./station-view.js":"./station-view.js?v=13",
+    "./mission.js":"./mission.js?v=13", "./exodus.js":"./exodus.js?v=13",
+    "./exodus-effects.js":"./exodus-effects.js?v=13", "./flight-log.js":"./flight-log.js?v=13"
   }}</script>
 </head>
 <body>
@@ -182,7 +186,7 @@
     <form method="dialog"><button aria-label="关闭精彩时刻">×</button></form>
     <small>ORBITAL ARCHIVE</small>
     <h2 id="moments-heading">精彩时刻</h2>
-    <p>按历史根数和星历推算。选择片段从事件前开始回放。</p>
+    <p>按历史根数和星历推算。近景以原速回放，地表细节会随视野加载。</p>
     <div id="event-list"></div>
   </dialog>
   <dialog id="views-dialog" aria-labelledby="bookmark-heading">
@@ -209,11 +213,14 @@
       <dt>卫星轨道</dt>
       <dd>服务器每周采集一次 CelesTrak 轨道根数。两次采集之间，卫星位置按观测时刻用 SGP4 推算。近 90 天回放使用当时或更早的可用根数，缺少可用根数的目标会暂时隐藏。</dd>
       <dd><a href="https://satchecker.readthedocs.io/en/latest/tools_data_access.html" target="_blank" rel="noopener">IAU CPS SatChecker 历史档案</a> · <a href="https://www.space-track.org/documentation" target="_blank" rel="noopener">USSPACECOM / Space-Track</a> · <a href="https://celestrak.org/NORAD/documentation/gp-data-formats.php" target="_blank" rel="noopener">CelesTrak</a> · <a href="https://github.com/shashwatak/satellite-js" target="_blank" rel="noopener">satellite.js</a></dd>
+      <dt>地球近景</dt>
+      <dd>伴飞与舷窗按视野加载约 1 公里分辨率的地表和夜灯。600× 及以上使用基础贴图，暂停后恢复近景细节。地表、灯光和云图来自不同时期的合成影像，云层漂移和海面反光为模拟效果。</dd>
+      <dd>NASA Earth Observatory · <a href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography/" target="_blank" rel="noopener">Blue Marble</a> · <a href="https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/" target="_blank" rel="noopener">Black Marble</a> · 云图分块自 <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>）</dd>
       <dt>星空</dt>
       <dd>星图与仙女座沿用「轨道实验室」的 NASA 贴图，流星是视觉效果。</dd>
       <dd><a href="https://svs.gsfc.nasa.gov/4851/" target="_blank" rel="noopener">NASA 深空星图</a> · <a href="https://science.nasa.gov/photojournal/andromeda-galaxy/" target="_blank" rel="noopener">NASA 仙女座星系</a></dd>
     </dl>
   </dialog>
-  <script type="module" src="./orbit.js?v=12"></script>
+  <script type="module" src="./orbit.js?v=13"></script>
 </body>
 </html>

@@ -55,6 +55,28 @@ function plotCourse(frame) {
   };
 }
 
+// A thin, inclined band left in the 2058 archive. It fades astern before
+// the outward leg. The real Moon mesh is never scaled, damaged or reparented.
+function lunarDust(frame, lowPower) {
+  const count = lowPower ? 260 : 720;
+  const mesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0),
+    new THREE.MeshStandardMaterial({color:0xc8c3b8, roughness:.9, transparent:true, depthWrite:false}), count);
+  const rock = new THREE.Object3D();
+  const random = i => THREE.MathUtils.euclideanModulo(Math.sin(i*18.1263) * 6523.73, 1);
+  for (let i = 0; i < count; i++) {
+    const a = i * 2.39996;
+    const r = 10.3 + random(i + 2) * 2.6;
+    const size = .012 + .14 * Math.pow(random(i+3), 6);
+    rock.position.copy(frame(r*Math.sin(a), 3.6*Math.cos(a) + random(i+5)*.74, r*Math.cos(a)));
+    rock.rotation.set(a, i*.78, i*.37);
+    rock.scale.set(size, size*.58, size*.85);
+    rock.updateMatrix();
+    mesh.setMatrixAt(i, rock.matrix);
+  }
+  mesh.name = '2058 / lunar debris';
+  return mesh;
+}
+
 // A self-contained, deliberately compressed miniature. Never write back to
 // the simulation clock, archive, solar coordinates or the selected satellite.
 export function createExodus({ scene, globe, moon, sun, camera, controls, reduced, lowPower }) {
@@ -62,13 +84,15 @@ export function createExodus({ scene, globe, moon, sun, camera, controls, reduce
     moon: moon.position.clone(), min: controls.minDistance, max: controls.maxDistance,
     moonVisible: moon.visible,
   };
-  const night = sun.clone().normalize().negate();
-  const east = night.clone().cross(up).normalize();
-  const north = east.clone().cross(night).normalize();
-  const frame = (e, n, a) => east.clone().multiplyScalar(e).addScaledVector(north,n).addScaledVector(night,a);
+  // +a is always sunward. Exhaust leaves on this side, thrust and the
+  // leading course marker point toward -a. The lighting uses the same sun.
+  const sunward = sun.clone().normalize();
+  const east = sunward.clone().cross(up).normalize();
+  const north = east.clone().cross(sunward).normalize();
+  const frame = (e, n, a) => east.clone().multiplyScalar(e).addScaledVector(north,n).addScaledVector(sunward,a);
   const group = new THREE.Group();
   scene.add(group);
-  const engines = propulsion(globe, night, east, north, lowPower);
+  const engines = propulsion(globe, sunward, east, north, lowPower);
   const course = plotCourse(frame);
   // The mission starts on a terminal screen, before the first update.
   engines.field.visible = course.root.visible = false;
@@ -76,14 +100,18 @@ export function createExodus({ scene, globe, moon, sun, camera, controls, reduce
   const stationPos = frame(1, .24, -.25).setLength(9.6);
   const stationView = frame(.84, -.46, .42).normalize();
   const axis = up.clone().applyQuaternion(globe.quaternion);
-  const cable = frame(1, 0, -.53).projectOnPlane(axis).normalize();
-  const cableView = frame(.14, .60, -.77).normalize();
+  const cable = frame(1, 0, .53).projectOnPlane(axis).normalize();
+  const cableView = frame(.14, .60, .77).normalize();
   const focus = vector(), eye = vector();
-  let previousPhase, previousT, startTime, startEye, startFocus;
-  let station, tower, gas, star;
+  let previousPhase, previousT, previousAspect, startTime, startEye, startFocus;
+  let station, tower, gas, star, dust;
 
   // Populate the optional encounters only on demand.
   function visit(phase) {
+    if ((phase === 'ignite' || phase === 'depart') && !dust) {
+      dust = lunarDust(frame, lowPower);
+      group.add(dust);
+    }
     if (phase === 'elevator' && !tower) {
       tower = skyhook();
       tower.root.position.copy(cable).multiplyScalar(EARTH_RADIUS);
@@ -112,25 +140,26 @@ export function createExodus({ scene, globe, moon, sun, camera, controls, reduce
   }
 
   function shot(phase) {
-    const scale = Math.max(1, .89 / camera.aspect);
+    const scale = Math.max(1, .75 / camera.aspect);
+    const h = Math.tan(camera.fov * Math.PI / 360);
     // Preserve room for the tip of the plume on square and portrait screens.
-    const launchScale = Math.max(scale, .52 / (camera.aspect * Math.tan(camera.fov * Math.PI / 360)));
+    const launchScale = Math.max(scale, .49 / (camera.aspect * h));
     focus.set(0, 0, 0);
     controls.minDistance = EARTH_RADIUS + .59;
-    controls.maxDistance = 100;
+    controls.maxDistance = Math.max(100, 54 * scale);
     switch (phase) {
-      case 'freeze':
+      case 'lunar':
       case 'ready':
-        focus.copy(night).multiplyScalar(1.44);
-        eye.copy(frame(.79, .24, .86)).setLength(19.6 * scale);
+        focus.copy(sunward).multiplyScalar(1.44);
+        eye.copy(frame(.79, .24, .86)).setLength(31.5 * scale);
         break;
       case 'ignite':
-        focus.copy(night).multiplyScalar(2.03);
-        eye.copy(frame(1, -.03, .32)).setLength(26.1 * launchScale);
+        focus.copy(sunward).multiplyScalar(2.03);
+        eye.copy(frame(1, -.03, .32)).setLength(31 * launchScale);
         break;
       case 'station':
         focus.copy(stationPos);
-        eye.copy(stationView).multiplyScalar(5.32 * scale);
+        eye.copy(stationView).multiplyScalar(6.08 * scale);
         controls.minDistance = 2.03;
         break;
       case 'elevator':
@@ -142,14 +171,22 @@ export function createExodus({ scene, globe, moon, sun, camera, controls, reduce
         eye.copy(frame(1, .14, .18)).setLength(45 * scale);
         break;
       case 'solar':
-        eye.copy(frame(.61, .07, .94)).setLength(36 * scale);
+      case 'centuries': {
+        // Look back *from ahead* of the outbound Earth. Compose the Sun
+        // above the limb at its real direction, even on a narrow screen.
+        const later = phase === 'centuries';
+        eye.copy(frame((later ? .62 : .56) * Math.min(1.6, camera.aspect) * h,
+          (later ? .52 : .48) * h, -1)).setLength((later ? 53 : 39) * scale);
         break;
-      case 'centuries':
-        eye.copy(frame(.78, -.18, .71)).setLength(58 * scale);
-        break;
+      }
       default:
         eye.copy(frame(1, -.19, .19)).setLength(38 * scale);
     }
+    // Compose above the timeline, leaving the planet clear of the year.
+    right.crossVectors(up, eye).normalize();
+    top.crossVectors(eye, right).normalize();
+    const lift = camera.aspect < 1 ? .055 : .175;
+    focus.addScaledVector(top, -eye.length() * h * lift);
     eye.add(focus);
   }
 
@@ -181,10 +218,8 @@ export function createExodus({ scene, globe, moon, sun, camera, controls, reduce
     top.crossVectors(right, behind);
     object.position.copy(eye).addScaledVector(behind, distance)
       .addScaledVector(right, x*h*Math.min(1.56, camera.aspect)).addScaledVector(top, y*h);
-    object.lookAt(eye);
-    return h;
   }
-  function update({ phase, t, elapsed, free, ignition }) {
+  function update({ phase, t, elapsed, free, ignition, solarRadius, au }) {
     const changed = phase !== previousPhase || t < previousT;
     if (changed) {
       startEye = camera.position.clone();
@@ -193,24 +228,28 @@ export function createExodus({ scene, globe, moon, sun, camera, controls, reduce
       visit(phase);
     }
     shot(phase);
-    if (!free || changed) {
+    if (!free || changed || previousAspect !== camera.aspect) {
       placeCamera(free || phase === 'ready' || (phase === 'voyage' && previousPhase === 'depart') ? 1 : t);
     } else if (camera.position.length() < EARTH_RADIUS + .18) {
       camera.position.setLength(EARTH_RADIUS + .18);
     }
     const time = reduced ? 0 : elapsed;
     const age = reduced ? 0 : elapsed - startTime;
-    const wide = phase === 'voyage' || phase === 'depart' || phase === 'centuries';
-    const departure = phase === 'depart' ? ease(t) : wide ? 1 : 0;
+    const departure = phase === 'depart' ? ease(t) : phase === 'voyage' ? 1 : 0;
     const hardware = phase === 'station' || phase === 'elevator';
-    engines.update(time, ignition, hardware ? .15 : phase === 'solar' ? .47 : 1);
+    engines.update(time, ignition, hardware ? .15 : 1);
     course.update(departure, time);
-    // A slow arc behind the globe peeks into view as the camera pulls back.
-    moon.visible = !hardware && phase !== 'solar' && phase !== 'jupiter';
+    moon.visible = phase === 'lunar' || phase === 'ready';
     if (moon.visible) {
-      const offset = Math.min(1, camera.aspect);
-      moon.position.copy(frame(-124, 63, -27 - 35*offset))
-        .applyAxisAngle(north, .055 * Math.sin(time*.034));
+      const approach = phase === 'ready' ? 1 : ease(t);
+      backdrop(moon, 81 - 42*approach, .67 - .08*approach, .52 - .12*approach);
+    }
+    if (dust) {
+      dust.visible = phase === 'ignite' || phase === 'depart';
+      if (dust.visible) {
+        dust.material.opacity = phase === 'ignite' ? 1 : 1 - ease(t*1.6);
+        dust.quaternion.setFromAxisAngle(north, .042*time);
+      }
     }
     if (station) {
       station.root.visible = phase === 'station';
@@ -224,6 +263,7 @@ export function createExodus({ scene, globe, moon, sun, camera, controls, reduce
       gas.visible = phase === 'jupiter';
       if (gas.visible) {
         backdrop(gas, 188, -.43, .16);
+        gas.lookAt(eye);
         gas.rotateZ(-.19);
         gas.material.uniforms.clock.value = time;
         gas.material.uniforms.fade.value = free ? 1 : ease(t*1.35);
@@ -232,15 +272,22 @@ export function createExodus({ scene, globe, moon, sun, camera, controls, reduce
     if (star) {
       star.visible = phase === 'solar' || phase === 'centuries';
       if (star.visible) {
-        const close = phase === 'solar';
-        const h = backdrop(star, 301, close ? -.32 : -.54, close ? .33 : .46);
-        star.scale.setScalar(h * (close ? 1.28 : .052 + .53 * Math.exp(-age*.29)));
-        star.material.uniforms.clock.value = time;
-        star.material.uniforms.gain.value = free ? 1 : ease(t*1.35);
+        const distant = 1500;
+        const halo = .085;
+        const energy = Math.min(1, 8.4 / au);
+        star.position.copy(camera.position).addScaledVector(sunward, distant);
+        star.lookAt(camera.position);
+        star.scale.setScalar(distant * halo);
+        const uniforms = star.material.uniforms;
+        uniforms.radius.value = Math.tan(solarRadius) / halo;
+        uniforms.clock.value = time;
+        uniforms.alert.value = phase === 'solar' ? 1 : 0;
+        uniforms.gain.value = (free ? 1 : ease(t*1.6)) * (.09 + .91 * energy);
       }
     }
     previousPhase = phase;
     previousT = t;
+    previousAspect = camera.aspect;
   }
   return {
     update,

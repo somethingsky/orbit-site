@@ -1,26 +1,13 @@
 import * as THREE from 'three';
 import { createExodus } from './exodus.js';
 
-const stages = {
-  standby: ['启航计划', '检测到未归档的时间坐标'],
-  freeze: ['漫长的冬夜', '城市电网陆续关闭，地表进入冰封期'],
-  ready: ['等待点火指令', '推进阵列已完成同步'],
-  ignite: ['行星发动机点火', '分区点火中，正将推力传递至地壳'],
-  depart: ['轨道分离', '橙色虚线为原轨道，蓝色为离航方向'],
-  voyage: ['这是人类第一次，带着故乡出发。', '航行第 0001 天'],
-  elevator: ['太空电梯', '赤道上空 · 载人升降舱正在运行'],
-  station: ['深空环站', '居住环自转中 · 轴心泊位开放'],
-  jupiter: ['木星近遇', '观测窗正对风暴带，云层间有放电'],
-  solar: ['太阳异常', '日冕活动增强 · 向阳面已进入遮蔽状态'],
-  centuries: ['漫长航行', '我们回首的地方，太阳已经成为一颗星。'],
-};
-const durations = {freeze:7, ignite:10, depart:9};
-const sequence = {freeze:'ready', ignite:'depart', depart:'voyage'};
-const locations = {voyage:'启航', elevator:'太空电梯', station:'深空环站', jupiter:'木星近遇', solar:'太阳异常', centuries:'百年航行'};
+import { flights, logbook, intro, flightFrame } from './flight-log.js';
+
 const markup = `
   <header>
-    <div class="ex-wordmark"><i></i> PROJECT <b>EXODUS</b><small>2075.02.15　 /　科幻模拟</small></div>
+    <div class="ex-wordmark"><i></i> PROJECT <b>EXODUS</b><small>启航计划　 /　科幻模拟</small></div>
     <div class="ex-actions">
+      <button data-auto hidden>暂停巡航</button>
       <button data-sound aria-pressed="false">声音 关</button>
       <button data-exit>退出模拟 <kbd>Esc</kbd></button>
     </div>
@@ -28,28 +15,30 @@ const markup = `
   <div class="ex-terminal">
     <div class="ex-code">DEEP SPACE OBSERVATORY　 /　FILE 07</div>
     <h2>启航计划</h2>
-    <p>检测到未归档的时间坐标</p>
-    <strong>2075<span>.</span>02<span>.</span>15</strong>
-    <div class="ex-signal"></div>
-    <p>地球正驶向漫长的冬夜。<br>行星推进系统等待接管。</p>
+    <p>太阳的异常活动，将改变一颗行星的航向。</p>
+    <ol class="ex-prologue">
+      <li><time>2026</time>观测站记录到异常太阳风暴</li>
+      <li><time>2030</time>推动地球离开太阳系的方案启动</li>
+      <li><time>2044</time>前传档案开启 · 赤道太空电梯</li>
+    </ol>
     <button class="ex-primary" data-start>启动模拟　 →</button>
   </div>
   <aside class="ex-stats" hidden>
-    <b>PROPULSION　 /　01</b>
+    <b>FLIGHT DATA　 /　航行参数</b>
     <div class="ex-grid"><span>发动机阵列</span><strong data-count>0 / 10,000</strong>
-      <span>推进功率</span><strong data-power>0%</strong>
       <span>地球自转</span><strong data-spin>制动中</strong>
-      <span>航行目标</span><strong>深空航道</strong></div>
-    <div class="ex-bar"><i></i></div>
+      <span>距日示意</span><strong data-distance>1.0 AU</strong>
+      <span>太阳视直径</span><strong data-angle>0.533°</strong></div>
+    <div class="ex-bar" aria-hidden="true"><i></i></div>
   </aside>
   <section class="ex-prompt" hidden>
     <div class="ex-code" data-step></div>
     <h2 data-title></h2><p data-subtitle></p>
     <button class="ex-primary" data-ignite hidden>确认点火　 ↑</button>
     <button data-skip>跳过运镜</button>
-    <nav aria-label="探索科幻场景"></nav>
+    <nav aria-label="按年份查看启航档案"></nav>
   </section>
-  <footer><span>虚构模拟 · 距离、尺寸与时间均为艺术演绎</span><span data-help>观测时间已冻结</span></footer>
+  <footer><span>虚构模拟 · 距离与航线为示意</span><span data-help>观测时间已冻结</span></footer>
 `;
 
 function soundscape() {
@@ -68,8 +57,8 @@ function soundscape() {
   }
   function cue(phase) {
     if (!enabled || !ctx) return;
-    const line = {standby:'已连接启航计划。',freeze:'行星推进系统已接管。',ready:'全球发动机阵列已同步。请确认点火。',
-      ignite:'点火。',depart:'轨道分离完成，航向深空。',voyage:stages.voyage[0]}[phase];
+    const line = {standby:'已连接启航计划。', ready:'首批发动机已同步。请确认点火。',
+      ignite:'应急点火。', depart:'推进阵列接力加速。'}[phase] ?? flights[phase].text;
     rumble.frequency.setTargetAtTime(phase === 'ignite' ? 73 : phase === 'depart' ? 53 : 37, ctx.currentTime, 1.5);
     gain.gain.setTargetAtTime(phase === 'ignite' ? .075 : .032, ctx.currentTime, .45);
     const tone = ctx.createOscillator(), vol = ctx.createGain();
@@ -151,7 +140,7 @@ export async function openMission(options) {
   if (!document.getElementById('mission-style')) {
     const css = document.createElement('link');
     css.id = 'mission-style';
-    css.href = new URL('./mission.css', import.meta.url);
+    css.href = new URL('./mission.css?v=13', import.meta.url);
     css.rel = 'stylesheet';
     document.head.append(css);
     await new Promise((resolve, reject) => {
@@ -167,35 +156,54 @@ export async function openMission(options) {
   root.innerHTML = markup;
   document.getElementById('viewport').append(root);
   const el = sel => root.querySelector(sel);
+  const write = (sel, text) => {
+    const element = el(sel);
+    if (element.textContent !== text) element.textContent = text;
+  };
   const nav = el('nav');
-  let phase, age = 0, elapsed = 0, active = true, free = false;
-  const buttons = Object.entries(locations).map(([key, text]) => {
+  let phase, age = 0, elapsed = 0, active = true, exploring = false, automatic = false;
+  const buttons = logbook.map(key => {
     const button = document.createElement('button');
-    button.textContent = text;
-    button.onclick = () => go(key);
+    const chapter = flights[key];
+    button.innerHTML = '<time>' + chapter.year + '</time>' + chapter.title;
+    button.onclick = () => { setAutomatic(false); go(key); };
     nav.append(button);
     return [key,button];
   });
-  function go(key, skip = false) {
+
+  function setAutomatic(value) {
+    automatic = value && !reduced;
+    el('[data-auto]').textContent = automatic ? '暂停巡航' : '继续巡航';
+    el('[data-auto]').setAttribute('aria-pressed', String(automatic));
+  }
+  function go(key, jump = false) {
+    // Before the first manual ignition the timeline stops at the command.
+    // Once unlocked, the same earlier chapters can be revisited independently.
+    if (!exploring && key === 'voyage') {
+      exploring = true;
+      setAutomatic(!jump);
+    }
     phase = key;
-    age = skip ? 4 : 0;
-    free = false;
+    age = jump ? 3.5 : 0;
     controls.enabled = false;
-    const arrival = key in locations;
     root.dataset.phase = key;
     el('.ex-terminal').hidden = key !== 'standby';
     el('.ex-stats').hidden = el('.ex-prompt').hidden = key === 'standby';
-    el('[data-title]').textContent = stages[key][0];
-    el('[data-subtitle]').textContent = stages[key][1];
-    el('[data-step]').textContent = arrival ? 'FLIGHT LOG　 /　0' + (Object.keys(locations).indexOf(key) + 1) :
-      ({freeze:'01　/　CRYOSPHERE',ready:'02　/　STANDBY',ignite:'03　/　IGNITION', depart:'04　/　ESCAPE'})[key] || '';
+    el('[data-title]').textContent = flights[key].title;
+    el('[data-subtitle]').textContent = flights[key].text;
     el('[data-ignite]').hidden = key !== 'ready';
-    el('[data-skip]').hidden = !durations[key];
-    nav.hidden = !arrival;
+    el('[data-skip]').hidden = exploring || !intro[key];
+    el('[data-skip]').textContent = ['lunar','elevator'].includes(key) ? '跳至点火' : '直接进入航行';
+    nav.hidden = !exploring;
+    el('[data-auto]').hidden = !exploring || reduced || key === 'centuries';
+    if (key === 'centuries') setAutomatic(false);
     for (const [name, button] of buttons) button.setAttribute('aria-pressed', String(key === name));
     if (key === 'ready') el('[data-ignite]').focus({preventScroll:true});
     audio.cue(key);
   }
+  el('[data-auto]').onclick = () => setAutomatic(!automatic);
+  function manualCamera() { if (exploring) setAutomatic(false); }
+  controls.addEventListener('start', manualCamera);
   function keydown(event) {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); leave(); }
   }
@@ -206,35 +214,46 @@ export async function openMission(options) {
     event.currentTarget.textContent = on == null ? '声音不可用' : on ? '声音 开' : '声音 关';
     event.currentTarget.setAttribute('aria-pressed', String(!!on));
   };
-  el('[data-start]').onclick = () => go('freeze');
+  el('[data-start]').onclick = () => go('elevator');
   el('[data-ignite]').onclick = () => go('ignite');
-  el('[data-skip]').onclick = () => go(phase === 'freeze' ? 'ready' : 'voyage', true);
+  el('[data-skip]').onclick = () => go(['lunar','elevator'].includes(phase) ? 'ready' : 'voyage', true);
   go('standby');
   el('[data-start]').focus({preventScroll:true});
   return {
     update(dt) {
       elapsed += dt;
       age += dt;
-      if (sequence[phase] && age >= durations[phase]) go(sequence[phase], phase === 'depart');
-      const t = Math.min(1, age / (durations[phase] || 4));
-      const ice = phase === 'standby' ? 0 : phase === 'freeze' ? THREE.MathUtils.smoothstep(t, .05, 1) : 1;
-      const ignition = ['standby','freeze','ready'].includes(phase) ? 0 : phase === 'ignite' ? t : 1;
+      if (!exploring && intro[phase] && age >= intro[phase][0]) {
+        go(intro[phase][1]);
+      } else if (exploring && automatic && age >= 12) {
+        const next = logbook[logbook.indexOf(phase) + 1];
+        if (next) go(next);
+      }
+      const frame = flightFrame(phase, age, exploring, reduced);
+      const { t, year, ice, ignition, au, solarRadius } = frame;
       if (phase !== 'standby') {
-        const roaming = phase in locations && (reduced || t >= 1);
-        stage.update({phase,t,elapsed,free:roaming,ice,ignition});
-        if (roaming) {
+        const free = exploring && t >= 1;
+        // Hold the composed view long enough to see the lift and lunar approach.
+        const move = exploring ? t : Math.min(1, t * 1.65);
+        stage.update({...frame, t:move, elapsed, free});
+        if (free) {
           controls.enabled = true;
           controls.update(dt);
         }
-        if (free !== roaming) free = roaming;
-        el('[data-help]').textContent = free ? '拖动旋转 · 滚动缩放' : '观测时间已冻结';
-        el('[data-count]').textContent = Math.floor(10000 * ignition).toLocaleString('en-US') + ' / 10,000';
-        el('[data-power]').textContent = (87.4 * ignition).toFixed(1) + '%';
-        el('[data-spin]').textContent = ice === 1 ? '已制动' : '制动中';
-        el('.ex-bar i').style.transform = 'scaleX(' + (ignition || ice * .035) + ')';
-        if (phase === 'centuries') el('[data-step]').textContent = 'FLIGHT LOG　 /　航行第 ' + Math.min(500, 1 + Math.floor(age * 12)) + ' 年';
+        const status = phase === 'station' ? '虚构支线' :
+          phase === 'solar' || phase === 'centuries' ? '远日回望' :
+          phase === 'jupiter' ? '木星危机' : year <= 2058 ? '前传档案' : '离日航行';
+        if (phase === 'centuries') write('[data-subtitle]', '离开原轨道第 ' + (year - 2065) + ' 年，太阳渐渐融入星群。');
+        write('[data-help]', free ? '拖动旋转 · 滚动缩放' : '观测时间已冻结');
+        write('[data-step]', year + ' 年　 /　' + status);
+        write('[data-count]', Math.round(10000 * ignition).toLocaleString('en-US') + ' / 10,000');
+        write('[data-spin]', year < 2065 ? '制动中' : '已停止');
+        write('[data-distance]', au.toFixed(1) + ' AU');
+        const angle = solarRadius * 360 / Math.PI;
+        write('[data-angle]', angle.toFixed(angle < .01 ? 4 : 3) + '°');
+        el('.ex-bar i').style.transform = 'scaleX(' + ignition + ')';
       }
-      globe.userData.update({date,elapsed,ice,ignition,aurora:false,lowPower});
+      globe.userData.update({date,elapsed,ice,ignition,aurora:false,lowPower,solarAU:au});
       post?.start();
       renderer.clear();
       drawSky();
@@ -248,6 +267,7 @@ export async function openMission(options) {
       if (!active) return;
       active = false;
       document.removeEventListener('keydown', keydown, true);
+      controls.removeEventListener('start', manualCamera);
       root.remove();
       audio.stop();
       post?.dispose();

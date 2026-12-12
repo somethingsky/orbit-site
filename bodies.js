@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createEarthDetail, detailShader, makeFinePattern } from './earth-detail.js';
 import {
   BODIES, DAY, DISTANT_BODIES, EARTH_RADIUS, KM_PER_UNIT, MOON_RADIUS, bodyRotation, helioPosition,
 } from './astronomy-model.js';
@@ -227,27 +228,31 @@ function addAuroras(globe, sun, clock) {
   });
 }
 
-export function createGlobe(scene, sun, day, night, cloud) {
+export function createGlobe(scene, sun, day, night, cloud, economy = false, anisotropy = 4) {
   // Share the mesh across the three shells to keep their silhouettes aligned.
   const geometry = new THREE.SphereGeometry(EARTH_RADIUS, 160, 96);
+  let closeGeometry;
+  const pages = createEarthDetail(economy, anisotropy);
   for (const map of [cloud, day, night]) {
     map.wrapS = THREE.RepeatWrapping;
     map.needsUpdate = true;
   }
   const effects = {
+    ...pages.uniforms, finePattern: { value: makeFinePattern() },
     cloud: { value: cloud }, drift: { value: 0 }, clock: { value: 0 },
-    ice: { value: 0 }, ignition: { value: 0 }, lowPower: { value: false },
+    ice: { value: 0 }, ignition: { value: 0 }, lowPower: { value: false }, sunlight:{value:1},
   };
   const localSun = new THREE.Vector3();
   const inverse = new THREE.Quaternion();
   const earth = new THREE.Mesh(geometry, surface(`
     uniform sampler2D day, night, cloud;
     uniform vec3 sun, localSun;
-    uniform float clock, ice, ignition;
+    uniform float clock, ice, ignition, sunlight;
     uniform bool lowPower;
     varying vec2 texUV;
     varying vec3 norm, world, localNormal;
     ${cloudFlow}
+    ${detailShader}
 
     void main() {
       vec3 n = normalize(norm);
@@ -258,6 +263,21 @@ export function createGlobe(scene, sun, day, night, cloud) {
       float limb = pow(clamp(1. - dot(n, v), 0., 1.), 3.);
       vec3 dayRgb = texture2D(day, texUV).rgb;
       float ocean = smoothstep(.02, .13, dayRgb.b - dayRgb.r);
+      float weight = 0., intensity = 0., surfaceGrain = 0.;
+      if (detail > 0.) {
+        vec4 raster = page(landAtlas, landPages, texUV, 900., 6., weight);
+        // Blue Marble uses near-black open water. Restore the blue of the
+        // distant globe while retaining the actual coast and shallow shelf.
+        float deep = 1. - smoothstep(.002, .013, raster.r + raster.g);
+        float water = max(deep, smoothstep(.006, .067, raster.b - raster.r));
+        vec3 terrain = raster.rgb * 1.17 + sqrt(raster.rgb) * .095 + vec3(.003, .006, .012);
+        vec3 sea = vec3(.006, .031, .094) + raster.rgb * vec3(.44, .96, 1.07);
+        surfaceGrain = structure(texUV);
+        dayRgb = mix(dayRgb, mix(terrain, sea, water), weight);
+        dayRgb *= 1. + surfaceGrain * detail * mix(.072, .026, water);
+        ocean = mix(ocean, water, weight);
+        intensity = raster.a;
+      }
 
       // Project each shadow towards the sun at the height of the cloud deck.
       float parallel = max(length(p.xz), .05);
@@ -265,13 +285,19 @@ export function createGlobe(scene, sun, day, night, cloud) {
       vec3 north = cross(p, east);
       vec2 angular = vec2(dot(east, localSun) / parallel, 2. * dot(north, localSun));
       vec2 shadowUV = texUV + angular * (.0025 / 6.283185) / max(light, .13);
-      float cloudMask = smoothstep(.044, .60, texture2D(cloud, cloudCoord(shadowUV)).r);
+      float cloudMask = smoothstep(.044, .60, weather(shadowUV));
       float cloudShadow = 1. - cloudMask * (.30 - ice * .14);
 
       // Wide mip levels of the night map act as local, warm light spill.
       vec3 lights = texture2D(night, texUV).rgb;
       vec3 spill = lowPower ? lights : texture2D(night, texUV, 2.15).rgb;
       vec3 city = (lights * 2.28 + max(spill - vec3(.004), 0.) * .83) * vec3(1.22, .91, .61);
+      if (weight > 0.) {
+        float hubs = max(0., intensity - .023);
+        vec3 streets = vec3(1., .50, .18) * hubs * hubs * 1.24;
+        streets += vec3(.27, .30, .38) * pow(hubs, 6.);
+        city = mix(city, streets + vec3(.0013, .0027, .009), weight);
+      }
       vec3 dark = dayRgb * vec3(.016, .029, .076) + city * (1. - smoothstep(.04, .83, ice));
       float frost = 0.;
       if (ice > 0.) {
@@ -284,18 +310,18 @@ export function createGlobe(scene, sun, day, night, cloud) {
         shelf += vec3(.17, .21, .24) * (grain + snow) + dayRgb * .14;
         dayRgb = mix(dayRgb, shelf, frost);
         dark = mix(dark, shelf * vec3(.053, .093, .18), frost);
-        float blue = ignition * smoothstep(.44, .87, -light) * (.80 + .2 * grain);
-        dark += shelf * vec3(.008, .072, .20) * blue;
       }
 
-      vec3 daylight = dayRgb * (.106 + 1.65 * max(light, 0.)) * cloudShadow;
+      vec3 daylight = dayRgb * (.106 + 1.65 * max(light, 0.)) * cloudShadow * sunlight;
+      daylight += vec3(.008,.064,.19) * ignition * smoothstep(.44, .87, light);
       float nh = clamp(dot(n, normalize(sun + v + vec3(.00001))), 0., 1.);
       float swell = .82 + .10 * sin(262. * p.x + clock * .95) + .08 * cos(412. * p.z - clock);
+      swell += surfaceGrain * detail;
       float glint = .15 * pow(nh, 44.) + .33 * pow(nh, 300.) * swell;
       glint *= ocean * (1. - .85 * frost) * cloudShadow * smoothstep(0., .5, light);
       float dawn = exp(-abs(light + .022) * 20.) * (.12 + .88 * limb);
       vec3 color = mix(dark, daylight, lit) + dawn * vec3(.24, .056, .012)
-                  + glint * vec3(.85, .94, 1.);
+                  + glint * vec3(.85, .94, 1.) * sunlight;
       gl_FragColor = vec4(color, 1.);
       ${output}
     }`, sun, { ...effects, day: { value: day }, night: { value: night }, localSun: { value: localSun } }));
@@ -303,18 +329,20 @@ export function createGlobe(scene, sun, day, night, cloud) {
   const cloudMaterial = surface(`
     uniform sampler2D cloud;
     uniform vec3 sun;
-    uniform float ice, ignition;
+    uniform float ice, ignition, sunlight;
     varying vec2 texUV;
     varying vec3 norm;
     ${cloudFlow}
+    ${detailShader}
     void main() {
       float d = dot(normalize(norm), sun);
-      float density = smoothstep(.052, .65, texture2D(cloud, cloudCoord(texUV)).r);
+      float density = smoothstep(.052, .65, weather(texUV));
       float lit = smoothstep(-.15, .47, d);
       vec3 rgb = mix(vec3(.023, .036, .073), vec3(.81, .89, 1.), lit);
+      rgb *= 1. + detail * (.25 * (density - .7) + .32 * structure(cloudCoord(texUV)));
       rgb += exp(-abs(d + .01) * 14.) * vec3(.35, .146, .06);
-      rgb += smoothstep(.45, .86, -d) * ignition * vec3(.018, .15, .49);
-      gl_FragColor = vec4(rgb, density * (.62 - .24 * ice));
+      rgb += smoothstep(.45, .86, d) * ignition * vec3(.018, .15, .49);
+      gl_FragColor = vec4(rgb * sunlight, density * (.62 - .24 * ice));
       ${output}
     }`, sun, effects, { transparent: true, depthWrite: false });
   const clouds = new THREE.Mesh(geometry, cloudMaterial);
@@ -329,7 +357,7 @@ export function createGlobe(scene, sun, day, night, cloud) {
   const outerScale = 1.052;
   const atmosphere = new THREE.Mesh(geometry, surface(`
     uniform vec3 sun;
-    uniform float groundRadius, outerRadius;
+    uniform float groundRadius, outerRadius, sunlight, detail;
     uniform bool lowPower;
     varying vec3 world;
     void main() {
@@ -374,11 +402,15 @@ export function createGlobe(scene, sun, day, night, cloud) {
       vec3 gold = mix(vec3(1., .18, .019), vec3(1., .56, .21), forward * .89);
       vec3 color = (haze * glow + gold * warm + vec3(.055, .13, .55) * night)
                  / max(.001, glow + warm + night);
-      gl_FragColor = vec4(color, min(.96, glow + warm + night));
+      // A faint high-altitude night band defines the limb on dark ocean passes.
+      float band = (sqrt(closestSquared) - groundRadius - .087) / .017;
+      float airglow = detail * exp(-band * band) * smoothstep(.006, .034, night);
+      color += vec3(.14, .37, .19) * airglow;
+      gl_FragColor = vec4(color, min(.96, (glow + warm) * sqrt(sunlight) + night));
       ${output}
     }`, sun, {
       groundRadius: { value: EARTH_RADIUS }, outerRadius: { value: EARTH_RADIUS * outerScale },
-      lowPower: effects.lowPower,
+      lowPower: effects.lowPower, sunlight:effects.sunlight, detail:effects.detail,
     }, {
       side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       forceSinglePass: true, toneMapped: false,
@@ -387,11 +419,17 @@ export function createGlobe(scene, sun, day, night, cloud) {
   atmosphere.renderOrder = 2;
   scene.add(atmosphere);
 
-  globe.userData.update = ({ date, elapsed = 0, ice = 0, ignition = 0, aurora = true, lowPower = false }) => {
+  globe.userData.update = ({ date, elapsed = 0, ice = 0, ignition = 0, aurora = true, lowPower = false, detailCamera, solarAU = 1 }) => {
     localSun.copy(sun).applyQuaternion(inverse.copy(globe.quaternion).invert());
     effects.drift.value = (+date % (24 * DAY)) / (24 * DAY);
+    pages.update(detailCamera, inverse, effects.drift.value);
+    const near = effects.detail.value > 0;
+    if (near && !closeGeometry) closeGeometry = new THREE.SphereGeometry(EARTH_RADIUS, 384, 224);
+    earth.geometry = clouds.geometry = atmosphere.geometry = near ? closeGeometry : geometry;
     effects.clock.value = elapsed;
     effects.ice.value = ice;
+    // Cinematic auto-exposure preserves the ice and engine light in deep space.
+    effects.sunlight.value = .08 + .92 / solarAU;
     effects.ignition.value = ignition;
     effects.lowPower.value = lowPower;
     for (const mesh of auroras) mesh.visible = aurora && ice < .02;

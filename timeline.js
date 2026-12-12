@@ -1,5 +1,6 @@
 import { DAY, DEG, EARTH_RADIUS, helioPosition } from './astronomy-model.js';
 import { SearchMoonPhase, SearchLunarApsis, NextLunarApsis, ApsisKind } from './vendor/astronomy.js';
+import { stationFootprint } from './station-view.js';
 
 const id = key => document.getElementById(key);
 const minute = 60_000;
@@ -161,6 +162,7 @@ export async function findEvents(catalog, now, cancelled = () => false) {
   const cities = [['北京',39.9,116.4], ['上海',31.2,121.5], ['成都',30.6,104.1], ['西安',34.3,108.9], ['武汉',30.6,114.3]];
   const shade = (point, dir) => point.dot(dir) < 0 && point.clone().cross(dir).length() < EARTH_RADIUS;
   for (const station of [48274,25544]) {
+    const complete = () => station === 48274 ? result.has('city') : result.has('rise') && result.has('set');
     let later = null;
     let count = 0;
     for (const {start,end} of catalog.coverage(station).reverse()) {
@@ -201,10 +203,55 @@ export async function findEvents(catalog, now, cancelled = () => false) {
           }
           later = {time, shadow};
         }
-        if (station === 48274 ? result.has('city') : result.has('rise') && result.has('set')) break;
+        if (complete()) break;
       }
-      if (count > 5800 || (station === 48274 ? result.has('city') : result.has('rise') && result.has('set'))) break;
+      if (count > 5800 || complete()) break;
     }
   }
-  return [...result.values(), ...events];
+  const views = await findStationViews(catalog, first, now, cancelled);
+  return cancelled() ? [] : [...views, ...result.values(), ...events];
+}
+
+// Within a few consecutive days a station can cross a region exclusively
+// at night. Sample separated days and allow either station to supply a shot.
+async function findStationViews(catalog, first, now, cancelled) {
+  const coasts = [['尼罗河三角洲',30.9,31.1], ['珠江口',22.3,113.7], ['长江口',31.4,122],
+    ['台湾海峡',24.8,119.5], ['东京湾',35.4,139.8], ['加州海岸',36.6,-121.9],
+    ['西西里岛',37.6,14.2], ['红海北部',27.7,34.4], ['波斯湾',26.4,53.5],
+    ['好望角',-34.3,18.5], ['澳洲东海岸',-33.9,151.2], ['拉普拉塔河口',-35,-57.1]];
+  const lights = [['北京',39.9,116.4], ['上海',31.2,121.5], ['成都',30.6,104.1],
+    ['珠三角',22.8,113.6], ['东京湾',35.5,139.8], ['首尔',37.6,127], ['纽约',40.7,-74],
+    ['洛杉矶',34,-118.3], ['开罗',30,31.2], ['巴黎',48.9,2.4], ['孟买',19,72.9], ['圣保罗',-23.6,-46.6]];
+  const views = new Map();
+  let count = 0;
+  for (const days of [0, 4, 12, 20, 36, 60, 84]) {
+    const end = Math.floor((now - days * DAY - minute) / minute) * minute;
+    if (end <= first || views.size === 2) break;
+    for (let at = end; at > Math.max(first + 15000, end - DAY) && views.size < 2; at -= minute) {
+      if (!(++count % 100)) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (cancelled()) return [];
+      }
+      for (const id of [48274,25544]) {
+        const sample = catalog.sample(id, at);
+        if (!sample) continue;
+        for (const lens of ['window','chase']) {
+          if (views.has(lens)) continue;
+          const day = lens === 'window';
+          // A city underneath the station can be hundreds of kilometres behind
+          // the window. Pick a landmark near the actual centre of the image.
+          const spot = stationFootprint(sample, lens, new Date(at));
+          if (!spot || (day ? spot.light < .32 : spot.light > -.32)) continue;
+          const landmark = (day ? coasts : lights).find(([,lat,lon]) =>
+            Math.hypot(lat - spot.lat, (lon - spot.lon) * Math.cos(spot.lat * DEG)) < 1.8);
+          const start = at - 15000;
+          if (!landmark || !catalog.sample(id, start)) continue;
+          const station = id === 48274 ? '天宫' : '国际空间站';
+          const title = station + (day ? '舷窗 · ' + landmark[0] : '伴飞 · ' + landmark[0] + '夜景');
+          views.set(lens, {title, id, at, start, speed:1, follow:lens});
+        }
+      }
+    }
+  }
+  return [views.get('window'), views.get('chase')].filter(Boolean);
 }

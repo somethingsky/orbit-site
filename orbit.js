@@ -10,6 +10,7 @@ import { ORBITS, SATELLITES, SatelliteCatalog } from './satellites.js';
 import { createTimeline } from './timeline.js';
 import { setupObserverTools } from './observatory.js';
 import { createSky } from './sky.js';
+import { stationSight } from './station-view.js';
 
 const byId = id => document.getElementById(id);
 const setText = (element, text) => { if (element.textContent !== text) element.textContent = text; };
@@ -109,7 +110,7 @@ async function init() {
   async function texture(file) {
     const map = await loader.loadAsync(file);
     map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    map.anisotropy = Math.min(lowPower ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
     return map;
   }
   const archiveReady = fetchJson(ARCHIVE_URL);
@@ -140,7 +141,7 @@ async function init() {
   controls.maxPolarAngle = Math.PI - .01;
 
   const sun = new THREE.Vector3();
-  const globe = createGlobe(scene, sun, day, night, cloud);
+  const globe = createGlobe(scene, sun, day, night, cloud, lowPower, day.anisotropy);
   const moon = createMoon(scene, lunar, sun);
   const light = new THREE.DirectionalLight(0xffecd9, 2.35);
   scene.add(light, new THREE.HemisphereLight(0xd5e3ff, 0x282b42, .24));
@@ -239,13 +240,11 @@ async function init() {
     }
     if (mode === 'satellite') {
       if (gap) return litView(sun, targetOffset).multiplyScalar(27);
-      const {position, velocityDirection} = catalog.states.get(selected.id);
+      const state = catalog.states.get(selected.id);
+      const {position} = state;
       if (followMode === 'chase') {
-        radial.copy(position).normalize();
-        crossTrack.crossVectors(radial, velocityDirection).normalize();
         const distance = closeup() ? (selected.id === 25544 ? .00024 : .00018) : .65;
-        return targetOffset.copy(velocityDirection).multiplyScalar(-.75).addScaledVector(radial,.55)
-          .addScaledVector(crossTrack,.30).setLength(distance * (narrow ? 1.5 : 1));
+        return stationSight(state, 'chase', targetOffset, radial).multiplyScalar(-distance * (narrow ? 1.5 : 1));
       }
       if (followMode === 'ground') return targetOffset.copy(position).setLength(13);
       return targetOffset.copy(position).normalize().addScaledVector(up, .18).normalize()
@@ -312,11 +311,9 @@ async function init() {
 
   function updateCamera(now, dt) {
     if (selected && !gap && followMode === 'window') {
-      const {position, velocityDirection} = catalog.states.get(selected.id);
-      radial.copy(position).normalize();
-      camera.position.copy(position);
-      const dip = Math.acos(Math.min(1, EARTH_RADIUS / position.length())) + .12;
-      controls.target.copy(position).addScaledVector(velocityDirection, Math.cos(dip)).addScaledVector(radial, -Math.sin(dip));
+      const state = catalog.states.get(selected.id);
+      camera.position.copy(state.position);
+      stationSight(state, 'window', controls.target, radial).add(state.position);
       camera.up.copy(radial);
       camera.lookAt(controls.target);
       projection(.008);
@@ -864,7 +861,7 @@ async function init() {
     host.classList.remove('idle');
     byId('hud').hidden = markerLayer.hidden = byId('porthole').hidden = byId('hover-card').hidden = true;
     byId('status').hidden = false;
-    byId('status').lastElementChild.textContent = '正在载入 2075 年模拟档案';
+    byId('status').lastElementChild.textContent = '正在载入启航计划编年档案';
     satellites.setEnabled(false);
     moonOrbit.visible = false;
     const date = new Date(lastPositions);
@@ -965,7 +962,9 @@ async function init() {
 
     updateCamera(now, Math.min(.05, elapsed));
     satellites.update(date, {camera, sun, globe});
-    globe.userData.update({date, elapsed:fxTime, ice:0, ignition:0, aurora, lowPower});
+    const nearView = !gap && !transition && (followMode === 'chase' || followMode === 'window');
+    const detailCamera = nearView && (clock.paused || clock.rate <= 60) ? camera : null;
+    globe.userData.update({date, elapsed:fxTime, ice:0, ignition:0, aurora, lowPower, detailCamera});
     renderer.clear();
     drawSky(false);
     if (showSolar) {

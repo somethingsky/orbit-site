@@ -24,7 +24,7 @@ const turbulence = `
 
 // Each launch field has 80 individually phased nozzles. The high-altitude
 // plumes merge in groups, so their fill cost stays bounded even at ignition.
-export function propulsion(globe, night, east, north, lowPower) {
+export function propulsion(globe, sunward, east, north, lowPower) {
   const local = globe.quaternion.clone().invert();
   const field = new THREE.Group();
   globe.add(field);
@@ -32,14 +32,14 @@ export function propulsion(globe, night, east, north, lowPower) {
   const golden = Math.PI * (3 - Math.sqrt(5));
   const count = 125;
   for (let i = 0; i < count; i++) {
-    const y = 1 - .316 * (i + .5) / count;
+    const y = 1 - .427 * (i + .5) / count;
     const r = Math.sqrt(1 - y * y);
-    const normal = night.clone().multiplyScalar(y)
+    const normal = sunward.clone().multiplyScalar(y)
       .addScaledVector(east, r * Math.cos(golden * i))
       .addScaledVector(north, r * Math.sin(golden * i)).applyQuaternion(local);
     const tangent = new THREE.Vector3().crossVectors(normal, north.clone().applyQuaternion(local)).normalize();
     const cross = new THREE.Vector3().crossVectors(tangent, normal);
-    const phase = .62 * Math.sqrt(i / count) + .12 * (.5 + .5 * Math.sin(73.12 * i));
+    const phase = i / count;
     const power = .55 + .29 * Math.cos(72.9 * i) + .24 * (1 - i / count);
     plumes.push(normal, phase, power, i);
     for (let j = 0; j < 80; j++) {
@@ -47,11 +47,11 @@ export function propulsion(globe, night, east, north, lowPower) {
       const angle = golden * (j + i);
       const n = normal.clone().addScaledVector(tangent, d * Math.cos(angle))
         .addScaledVector(cross, d * Math.sin(angle)).normalize();
-      tips.push(n, phase + j * .0005, power * (.75 + .25 * Math.cos(19.13 * j)), j + i * 80);
+      tips.push(n, phase + j / (80 * count), power * (.75 + .25 * Math.cos(19.13 * j)), j + i * 80);
     }
   }
   const uniforms = {
-    clock: { value: 0 }, firing: { value: 0 }, axis: { value: night.clone().applyQuaternion(local) },
+    clock: { value: 0 }, firing: { value: 0 }, axis: { value: sunward.clone().applyQuaternion(local) },
     radius: { value: EARTH_RADIUS + .023 }, visibility: { value: 1 },
   };
   const header = `
@@ -62,7 +62,7 @@ export function propulsion(globe, night, east, north, lowPower) {
     varying float lum, seed;
     void main(){
       seed=timing.z;
-      float lit=smoothstep(timing.x,timing.x+.19,firing);
+      float lit=smoothstep(timing.x, min(1., timing.x + .032), firing);
       vec3 base=site*radius;
       vec3 center=(modelViewMatrix*vec4(base,1.)).xyz;
       lum=visibility*lit;
@@ -217,40 +217,38 @@ export function giant(reduced) {
   return object;
 }
 
-// A perspective billboard at a finite distance, with noise in polar coordinates.
-// It is drawn before foreground translucency and is occluded by any opaque body.
+// A far-field direction, with an angular photosphere and a separate optical
+// halo. A warning changes exposure, not the apparent radius or world position.
 export function stellarFlare() {
-  const uniforms = { clock: { value: 0 }, gain: { value: 0 } };
+  const uniforms = { clock:{value:0}, gain:{value:0}, radius:{value:0}, alert:{value:0} };
   const object = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
     ...additive, uniforms,
     vertexShader: `
       varying vec2 p;
-      void main(){
-        p=position.xy;
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      void main() {
+        p = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }`,
     fragmentShader: `
       varying vec2 p;
-      uniform float clock,gain;
-      ${turbulence}
-      void main(){
-        float r=length(p);
-        if (r>=1.) discard;
-        vec2 q=p/max(r,.0001);
-        float t=clock*.076;
-        float cells=fbm(p*67.+vec2(t,-t));
-        float flames=fbm(q*9.+(r*6.-t*5.));
-        float rays=fbm(q*71.+(r*7.-t*3.));
-        float rim=.305+.026*flames+.009*cells;
-        float d=max(0.,r-rim);
-        float disk=1.-smoothstep(rim-.008,rim,r);
-        float corona=exp(-d*(18.-flames*14.))*(.15+flames*rays*2.6);
-        vec3 glow=vec3(1.8,.24,.023)*corona+vec3(.87,.3,.041)*exp(-d*24.);
-        vec3 surface=vec3(2.6,.62,.12)*(.59+1.25*cells)+vec3(1.8,1.24,.48)*(1.-r*2.7);
-        gl_FragColor=vec4(mix(glow,surface,disk), gain*(1.-smoothstep(.5,.99,r)));
+      uniform float clock, gain, radius, alert;
+      void main() {
+        float r = length(p);
+        float px = max(.000001, fwidth(p.x));
+        float disk = 1. - smoothstep(max(0., radius - px*.6), radius + px*.6, r);
+        float signal = alert * (.55 + .45 * sin(clock * 1.28));
+        float angle = atan(p.y, p.x + .000001);
+        float spikes = pow(abs(cos(angle * 5. + .13)), 32.) * exp(-16.*r);
+        float streak = exp(-abs(p.y)*380. - abs(p.x)*4.);
+        float falloff = .0038 / (.001 + r*r);
+        vec3 glow = vec3(1., .48, .17) * (falloff + .10 * spikes + .10 * streak);
+        glow += vec3(.88, .25, .047) * signal * (.28*exp(-r*6.) + .64*streak + .50*spikes);
+        vec3 core = vec3(3.2, 2.84, 2.35) * disk;
+        gl_FragColor = vec4(core + glow * (1. + .75 * signal), gain * (1. - smoothstep(.5, 1., r)));
         #include <colorspace_fragment>
       }`,
   }));
+  object.name = 'Sun / distant observer';
   object.renderOrder = -7;
   return object;
 }

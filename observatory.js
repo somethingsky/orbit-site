@@ -100,7 +100,7 @@ export function setupObserverTools({host, capture, restore, onSecret, isSecret, 
     if (performance.now() - lastKey > 2000) keylog = '';
     lastKey = performance.now();
     keylog = (keylog + key).slice(-4);
-    if (keylog === '2075') { keylog = ''; trigger(); }
+    if (keylog === '2044' || keylog === '2075') { keylog = ''; trigger(); }
   });
   get('emblem').onclick = () => {
     const time = performance.now();
