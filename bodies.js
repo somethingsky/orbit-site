@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import {
-  BODIES, DISTANT_BODIES, EARTH_RADIUS, KM_PER_UNIT, MOON_RADIUS, bodyRotation, helioPosition,
+  BODIES, DAY, DISTANT_BODIES, EARTH_RADIUS, KM_PER_UNIT, MOON_RADIUS, bodyRotation, helioPosition,
 } from './astronomy-model.js';
 
 const surfaceVertex = `
   varying vec2 texUV;
+  varying vec3 localNormal;
   varying vec3 norm;
   varying vec3 world;
   void main() {
     texUV = uv;
+    localNormal = normal;
     world = (modelMatrix * vec4(position, 1.)).xyz;
     norm = normalize(mat3(modelMatrix) * normal);
     gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.);
@@ -164,117 +166,259 @@ function makeSunTexture() {
   return texture;
 }
 
+// Displace the cloud deck and the corresponding ground shadow in the same UV frame.
+// Drift is tied to the observation date, so seeking the archive is repeatable.
+const cloudFlow = `
+  uniform float drift;
+  vec2 cloudCoord(vec2 uv) {
+    float jet = sin(uv.y * 27. + drift * 12.56637) * .004 * sin(uv.y * 3.14159);
+    return vec2(uv.x - drift - jet, uv.y);
+  }
+`;
+
+// Vertical sheets give the auroral oval depth when looking along Earth's limb.
+// This is a visual effect, not a space-weather measurement.
+function addAuroras(globe, sun, clock) {
+  const curtain = new THREE.PlaneGeometry(1, 1, 224, 4);
+  curtain.boundingSphere = new THREE.Sphere(new THREE.Vector3(), EARTH_RADIUS + .5);
+  return [1, -1].map(pole => {
+    const mesh = new THREE.Mesh(curtain, new THREE.ShaderMaterial({
+      uniforms: {
+        pole: { value: pole }, radius: { value: EARTH_RADIUS }, sun: { value: sun }, clock,
+      },
+      side: THREE.DoubleSide, depthWrite: false, transparent: true, forceSinglePass: true,
+      toneMapped: false, blending: THREE.AdditiveBlending,
+      vertexShader: `
+        uniform float clock, pole, radius;
+        uniform vec3 sun;
+        varying float longitude, altitude, darkness;
+        void main() {
+          float angle = uv.x * 6.283185;
+          float t = clock * .24;
+          float fold = .035 * sin(angle * 5. + t)
+                     + .021 * cos(angle * 11. - t * 1.6)
+                     + .009 * sin(angle * 24. + t * 3.);
+          float lat = 1.17 + .11 * cos(angle + 1.3 * pole) + fold + .043 * uv.y;
+          vec3 radial = vec3(cos(angle) * cos(lat), pole * sin(lat), sin(angle) * cos(lat));
+          float h = .086 + (.23 + .055 * sin(angle * 7. + t)) * uv.y;
+          longitude = angle;
+          altitude = uv.y;
+          darkness = 1. - smoothstep(-.42, .06, dot(mat3(modelMatrix) * radial, sun));
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(radial * (radius + h), 1.);
+        }`,
+      fragmentShader: `
+        uniform float clock;
+        varying float longitude, altitude, darkness;
+        void main() {
+          float a = longitude + sin(longitude * 13. + clock * .3) * .017;
+          float ray = .72 + .19 * sin(a * 94. + clock * 1.4)
+                          + .09 * sin(a * 193. - clock * 1.9);
+          float wave = .58 + .26 * sin(a * 6. + clock * .51)
+                           + .16 * cos(a * 16. - clock * .45);
+          float fade = smoothstep(0., .10, altitude) * (1. - smoothstep(.14, 1., altitude));
+          vec3 color = mix(vec3(.025, 1., .42), vec3(.55, .14, .96), smoothstep(.23, .75, altitude));
+          gl_FragColor = vec4(color, darkness * wave * ray * fade * .68);
+          #include <colorspace_fragment>
+        }`,
+    }));
+    mesh.renderOrder = 3;
+    globe.add(mesh);
+    return mesh;
+  });
+}
+
 export function createGlobe(scene, sun, day, night, cloud) {
-  const geometry = new THREE.SphereGeometry(EARTH_RADIUS, 72, 48);
+  // Share the mesh across the three shells to keep their silhouettes aligned.
+  const geometry = new THREE.SphereGeometry(EARTH_RADIUS, 160, 96);
+  for (const map of [cloud, day, night]) {
+    map.wrapS = THREE.RepeatWrapping;
+    map.needsUpdate = true;
+  }
+  const effects = {
+    cloud: { value: cloud }, drift: { value: 0 }, clock: { value: 0 },
+    ice: { value: 0 }, ignition: { value: 0 }, lowPower: { value: false },
+  };
+  const localSun = new THREE.Vector3();
+  const inverse = new THREE.Quaternion();
   const earth = new THREE.Mesh(geometry, surface(`
     uniform sampler2D day, night, cloud;
-    uniform vec3 sun;
+    uniform vec3 sun, localSun;
+    uniform float clock, ice, ignition;
+    uniform bool lowPower;
     varying vec2 texUV;
-    varying vec3 norm, world;
-    void main(){
-      vec3 n=normalize(norm);
-      vec3 v=normalize(cameraPosition-world);
-      float light=dot(n,sun);
-      float dayWeight=smoothstep(-.17,.19,light);
-      vec3 dayRgb=texture2D(day,texUV).rgb;
-      vec3 nightRgb=texture2D(night,texUV).rgb;
-      float cloudMask=smoothstep(.12,.78,texture2D(cloud,texUV).r);
-      float cloudShadow=1.0-cloudMask*.20;
-      vec3 daylight=dayRgb*(.12+1.78*max(light,0.))*cloudShadow;
-      vec3 dark=dayRgb*vec3(.018,.035,.085)+nightRgb*vec3(1.18,.91,.68)*2.05;
-      float ocean=smoothstep(.025,.13,dayRgb.b-dayRgb.r);
-      vec3 halfVector=normalize(sun+v);
-      float specular=pow(max(dot(n,halfVector),0.),52.)*ocean*max(light,0.)*.22;
-      float limb=pow(1.-max(dot(n,v),0.),4.4);
-      float dusk=exp(-abs(light+.018)*13.)*limb;
-      vec3 twilight=dusk*vec3(.086,.027,.009);
-      vec3 color=mix(dark,daylight,dayWeight)+twilight+specular*vec3(.72,.88,1.);
-      gl_FragColor=vec4(color,1.);
+    varying vec3 norm, world, localNormal;
+    ${cloudFlow}
+
+    void main() {
+      vec3 n = normalize(norm);
+      vec3 v = normalize(cameraPosition - world);
+      vec3 p = normalize(localNormal);
+      float light = dot(n, sun);
+      float lit = smoothstep(-.14, .18, light);
+      float limb = pow(clamp(1. - dot(n, v), 0., 1.), 3.);
+      vec3 dayRgb = texture2D(day, texUV).rgb;
+      float ocean = smoothstep(.02, .13, dayRgb.b - dayRgb.r);
+
+      // Project each shadow towards the sun at the height of the cloud deck.
+      float parallel = max(length(p.xz), .05);
+      vec3 east = vec3(p.z, 0., -p.x) / parallel;
+      vec3 north = cross(p, east);
+      vec2 angular = vec2(dot(east, localSun) / parallel, 2. * dot(north, localSun));
+      vec2 shadowUV = texUV + angular * (.0025 / 6.283185) / max(light, .13);
+      float cloudMask = smoothstep(.044, .60, texture2D(cloud, cloudCoord(shadowUV)).r);
+      float cloudShadow = 1. - cloudMask * (.30 - ice * .14);
+
+      // Wide mip levels of the night map act as local, warm light spill.
+      vec3 lights = texture2D(night, texUV).rgb;
+      vec3 spill = lowPower ? lights : texture2D(night, texUV, 2.15).rgb;
+      vec3 city = (lights * 2.28 + max(spill - vec3(.004), 0.) * .83) * vec3(1.22, .91, .61);
+      vec3 dark = dayRgb * vec3(.016, .029, .076) + city * (1. - smoothstep(.04, .83, ice));
+      float frost = 0.;
+      if (ice > 0.) {
+        // The ice front advances from both poles, broken up by the existing weather texture.
+        float grain = texture2D(cloud, vec2(texUV.x * 3., texUV.y)).r;
+        float snow = texture2D(cloud, vec2(1. - texUV.x, texUV.y)).r;
+        float field = abs(p.y) * .77 + grain * .12 + snow * .10;
+        frost = smoothstep(1. - ice * 1.21, 1.19 - ice * 1.21, field);
+        vec3 shelf = mix(vec3(.53, .68, .80), vec3(.055, .17, .32), ocean);
+        shelf += vec3(.17, .21, .24) * (grain + snow) + dayRgb * .14;
+        dayRgb = mix(dayRgb, shelf, frost);
+        dark = mix(dark, shelf * vec3(.053, .093, .18), frost);
+        float blue = ignition * smoothstep(.44, .87, -light) * (.80 + .2 * grain);
+        dark += shelf * vec3(.008, .072, .20) * blue;
+      }
+
+      vec3 daylight = dayRgb * (.106 + 1.65 * max(light, 0.)) * cloudShadow;
+      float nh = clamp(dot(n, normalize(sun + v + vec3(.00001))), 0., 1.);
+      float swell = .82 + .10 * sin(262. * p.x + clock * .95) + .08 * cos(412. * p.z - clock);
+      float glint = .15 * pow(nh, 44.) + .33 * pow(nh, 300.) * swell;
+      glint *= ocean * (1. - .85 * frost) * cloudShadow * smoothstep(0., .5, light);
+      float dawn = exp(-abs(light + .022) * 20.) * (.12 + .88 * limb);
+      vec3 color = mix(dark, daylight, lit) + dawn * vec3(.24, .056, .012)
+                  + glint * vec3(.85, .94, 1.);
+      gl_FragColor = vec4(color, 1.);
       ${output}
-    }`, sun, { day: { value: day }, night: { value: night }, cloud: { value: cloud } }));
+    }`, sun, { ...effects, day: { value: day }, night: { value: night }, localSun: { value: localSun } }));
+
   const cloudMaterial = surface(`
     uniform sampler2D cloud;
     uniform vec3 sun;
-    uniform float opacity;
+    uniform float ice, ignition;
     varying vec2 texUV;
     varying vec3 norm;
-    void main(){
-      float d=dot(normalize(norm),sun);
-      float density=smoothstep(.09,.66,texture2D(cloud,texUV).r);
-      float lit=smoothstep(-.28,.48,d);
-      vec3 rgb=mix(vec3(.035,.055,.10),vec3(.78,.88,1.),lit);
-      float silverLining=pow(max(1.-abs(d),0.),5.)*.24;
-      rgb+=silverLining*vec3(.35,.62,.9);
-      gl_FragColor=vec4(rgb,density*opacity);
+    ${cloudFlow}
+    void main() {
+      float d = dot(normalize(norm), sun);
+      float density = smoothstep(.052, .65, texture2D(cloud, cloudCoord(texUV)).r);
+      float lit = smoothstep(-.15, .47, d);
+      vec3 rgb = mix(vec3(.023, .036, .073), vec3(.81, .89, 1.), lit);
+      rgb += exp(-abs(d + .01) * 14.) * vec3(.35, .146, .06);
+      rgb += smoothstep(.45, .86, -d) * ignition * vec3(.018, .15, .49);
+      gl_FragColor = vec4(rgb, density * (.62 - .24 * ice));
       ${output}
-    }`, sun, { cloud: { value: cloud }, opacity: { value: .58 } },
-    { transparent: true, depthWrite: false });
+    }`, sun, effects, { transparent: true, depthWrite: false });
   const clouds = new THREE.Mesh(geometry, cloudMaterial);
   clouds.scale.setScalar(1.0025);
   const globe = new THREE.Group();
   globe.add(earth, clouds);
+  const auroras = addAuroras(globe, sun, effects.clock);
   scene.add(globe);
 
-  const outerScale = 1.045;
+  // Integrate only the illuminated part of the ray through the atmosphere.
+  // A cross product keeps near-tangent rays stable even in the lunar overview.
+  const outerScale = 1.052;
   const atmosphere = new THREE.Mesh(geometry, surface(`
     uniform vec3 sun;
     uniform float groundRadius, outerRadius;
+    uniform bool lowPower;
     varying vec3 world;
     void main() {
       vec3 eye = cameraPosition;
-      float eyeSquared = dot(eye, eye);
-      bool withinAir = eyeSquared < outerRadius * outerRadius;
+      bool withinAir = dot(eye, eye) < outerRadius * outerRadius;
       if (gl_FrontFacing == withinAir) discard;
-
       vec3 ray = normalize(world - eye);
       float projection = dot(eye, ray);
-      float closestSquared = max(0., eyeSquared - projection * projection);
+      vec3 radial = cross(eye, ray);
+      float closestSquared = dot(radial, radial);
       float shell = sqrt(max(0., outerRadius * outerRadius - closestSquared));
       float begin = max(0., -projection - shell);
       float end = -projection + shell;
       float ground = groundRadius * groundRadius - closestSquared;
       if (ground > 0.) end = min(end, -projection - sqrt(ground));
-      float stepSize = max(0., end - begin) / 10.;
+      int steps = lowPower ? 6 : 12;
+      float stepSize = max(0., end - begin) / float(steps);
       if (stepSize <= 0.) discard;
 
       float blue = 0., amber = 0., dark = 0.;
-      for (int index = 0; index < 10; ++index) {
-        vec3 p = eye + ray * (begin + (float(index) + .5) * stepSize);
+      for (int i = 0; i < 12; ++i) {
+        if (i >= steps) break;
+        vec3 p = eye + ray * (begin + (float(i) + .5) * stepSize);
         float radius = length(p);
         float height = max(0., radius - groundRadius);
-        float incidence = dot(p / radius, sun);
-        float horizon = -sqrt(max(0., 1. - pow(groundRadius / radius, 2.)));
-        float lit = smoothstep(horizon - .035, horizon + .075, incidence);
-        float air = exp(-height / .024) + .22 * exp(-height / .063);
-        blue += air * lit * (.53 + .47 * smoothstep(-.02, .65, incidence));
-        amber += exp(-height / .018) * lit * exp(-abs(incidence - horizon - .018) * 18.);
+        float incidence = dot(p, sun) / radius;
+        float horizon = -sqrt(max(0., 1. - groundRadius * groundRadius / (radius * radius)));
+        float lit = smoothstep(-.042, .063, incidence - horizon);
+        float air = exp(-height / .023) + .18 * exp(-height / .074);
+        float twilight = exp(-abs(incidence - horizon - .024) * 15.);
+        blue += air * lit * (1. - .78 * twilight) * (.57 + .43 * smoothstep(-.04, .6, incidence));
+        amber += exp(-height / .028) * lit * twilight;
         dark += air * (1. - lit);
       }
-      float phase = .77 + .23 * pow(abs(dot(ray, sun)), 2.);
-      float optical = blue * stepSize * phase;
-      float glow = 1. - exp(-1.8 * optical);
-      float warmth = (1. - exp(-1.28 * amber * stepSize)) * .80;
-      float night = (1. - exp(-.52 * dark * stepSize)) * .10;
-      vec3 color = (vec3(.07,.37,1.) * glow + vec3(1.,.28,.042) * warmth +
-        vec3(.019,.057,.20) * night) / max(.001, glow + warmth + night);
-      gl_FragColor = vec4(color, min(.92, glow + warmth + night));
+      float angle = clamp(dot(ray, sun), -1., 1.);
+      float forward = pow(max(angle, 0.), 12.);
+      float phase = .82 + .18 * angle * angle;
+      float glow = 1. - exp(-2.21 * blue * stepSize * phase);
+      float warm = (1. - exp(-(2.14 + forward * 2.3) * amber * stepSize));
+      float night = (1. - exp(-.75 * dark * stepSize)) * .124;
+      vec3 haze = mix(vec3(.051, .31, 1.), vec3(.43, .71, 1.), forward * .63);
+      vec3 gold = mix(vec3(1., .18, .019), vec3(1., .56, .21), forward * .89);
+      vec3 color = (haze * glow + gold * warm + vec3(.055, .13, .55) * night)
+                 / max(.001, glow + warm + night);
+      gl_FragColor = vec4(color, min(.96, glow + warm + night));
       ${output}
-    }`, sun, { groundRadius: { value: EARTH_RADIUS }, outerRadius: { value: EARTH_RADIUS * outerScale } }, {
-    side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    forceSinglePass: true, toneMapped: false,
-  }));
+    }`, sun, {
+      groundRadius: { value: EARTH_RADIUS }, outerRadius: { value: EARTH_RADIUS * outerScale },
+      lowPower: effects.lowPower,
+    }, {
+      side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      forceSinglePass: true, toneMapped: false,
+    }));
   atmosphere.scale.setScalar(outerScale);
   atmosphere.renderOrder = 2;
   scene.add(atmosphere);
 
+  globe.userData.update = ({ date, elapsed = 0, ice = 0, ignition = 0, aurora = true, lowPower = false }) => {
+    localSun.copy(sun).applyQuaternion(inverse.copy(globe.quaternion).invert());
+    effects.drift.value = (+date % (24 * DAY)) / (24 * DAY);
+    effects.clock.value = elapsed;
+    effects.ice.value = ice;
+    effects.ignition.value = ignition;
+    effects.lowPower.value = lowPower;
+    for (const mesh of auroras) mesh.visible = aurora && ice < .02;
+  };
   return globe;
 }
 
-export function createMoon(scene, texture) {
-  const moon = new THREE.Mesh(
-    new THREE.SphereGeometry(MOON_RADIUS, 56, 40),
-    new THREE.MeshStandardMaterial({ map: texture, roughness: 1 }),
-  );
+export function createMoon(scene, texture, sun) {
+  const material = new THREE.MeshStandardMaterial({
+    map: texture, bumpMap: texture, bumpScale: .45, roughness: 1,
+  });
+  const moon = new THREE.Mesh(new THREE.SphereGeometry(MOON_RADIUS, 96, 64), material);
+  // Use the visible fraction of sunlit Earth to tint the Earth-facing lunar hemisphere.
+  // The albedo map only approximates relief. It is not a terrain elevation model.
+  if (sun) material.onBeforeCompile = shader => {
+    shader.uniforms.moonPosition = { value: moon.position };
+    shader.uniforms.sunDirection = { value: sun };
+    shader.fragmentShader = 'uniform vec3 moonPosition, sunDirection;\n' +
+      shader.fragmentShader.replace('#include <lights_fragment_end>', `
+        #include <lights_fragment_end>
+        vec3 towardEarth = -normalize(moonPosition);
+        float earthPhase = .5 - .5 * dot(towardEarth, sunDirection);
+        float facingEarth = max(0., dot(normal, mat3(viewMatrix) * towardEarth));
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(.022, .041, .076)
+                                         * earthPhase * facingEarth;
+      `);
+  };
   scene.add(moon);
   return moon;
 }

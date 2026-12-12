@@ -8,8 +8,14 @@
   <meta name="description" content="在真实距离比例下探索地月空间，并观测国际空间站、中国空间站和卫星的轨道。">
   <title>太空3D实验室</title>
   <link rel="icon" type="image/webp" href="./assets/andromeda.webp">
-  <link rel="stylesheet" href="./orbit.css?v=9">
-  <script type="importmap">{"imports":{"three":"./vendor/three.module.js","./satellites.js":"./satellites.js?v=2"}}</script>
+  <link rel="stylesheet" href="./orbit.css?v=12">
+  <link rel="stylesheet" href="./instruments.css?v=12">
+  <link rel="modulepreload" href="./vendor/three.module.js">
+  <script type="importmap">{"imports":{
+    "three":"./vendor/three.module.js",
+    "./satellites.js":"./satellites.js?v=12", "./satellite-layer.js":"./satellite-layer.js?v=12",
+    "./bodies.js":"./bodies.js?v=12", "./sky.js":"./sky.js?v=12"
+  }}</script>
 </head>
 <body>
   <main id="viewport" aria-label="地月与卫星三维观测">
@@ -18,11 +24,15 @@
       <span>正在载入星图</span>
     </div>
     <div id="markers" aria-hidden="true"></div>
+    <div id="porthole" hidden aria-hidden="true"></div>
+    <div id="hover-card" hidden></div>
+    <div id="toast" hidden role="status"></div>
+    <button id="restore-hud" type="button" hidden>显示界面 · H</button>
 
     <div id="hud" hidden>
       <header class="masthead">
         <div class="brand">
-          <span class="brand-mark" aria-hidden="true"><i></i></span>
+          <button class="brand-mark" id="emblem" type="button" aria-label="实验室徽标"><i></i></button>
           <div>
             <h1>太空3D实验室</h1>
             <span class="brand-meta">SPACE 3D LABORATORY</span>
@@ -33,7 +43,12 @@
             <i id="feed-light" data-state="pending" aria-hidden="true"></i>
             <span id="feed-status" role="status">正在读取轨道数据</span>
           </button>
-          <span class="frame-name">地心坐标 <b>J2000</b></span>
+          <nav class="quick" aria-label="观测工具">
+            <button id="highlights" title="精彩时刻" aria-label="精彩时刻"><svg viewBox="0 0 24 24"><path d="m10 4 2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 2v6m-3-3h6"/></svg><span>精彩时刻</span></button>
+            <button id="share" title="保存和分享视角" aria-label="保存和分享视角"><svg viewBox="0 0 24 24"><path d="M5 4q0-1 1-1h12q1 0 1 1v17l-7-5-7 5zM9 8h6"/></svg></button>
+            <button id="hide-hud" title="隐藏界面 (H)" aria-label="隐藏界面"><svg viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12 12 27 2 12ZM3 3l18 18"/><circle cx="12" cy="12" r="3"/></svg></button>
+            <button id="fullscreen" title="全屏 (F)" aria-label="切换全屏"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
+          </nav>
         </div>
       </header>
 
@@ -52,8 +67,10 @@
             <button type="button" id="labels-toggle" class="layer-button" aria-pressed="true">目标标记</button>
             <button type="button" id="celestial-toggle" class="layer-button" aria-pressed="true">太阳系远景</button>
             <button type="button" id="meteor-toggle" class="layer-button" aria-pressed="true">流星</button>
+            <button type="button" id="aurora-toggle" class="layer-button" aria-pressed="true">极光</button>
             <button type="button" id="auto-orbit" class="layer-button" aria-pressed="false">自动环绕</button>
           </div>
+          <button type="button" id="cinema" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="2"/><path d="m16 10 6-4v12l-6-4"/></svg>电影镜头</button>
         </section>
       </aside>
 
@@ -89,7 +106,7 @@
               <div><dt>周期</dt><dd id="track-period">—</dd></div>
               <div><dt>星下点</dt><dd id="track-location">—</dd></div>
             </dl>
-            <div class="track-source"><span id="track-source"></span><time id="track-epoch"></time></div>
+            <div class="track-source"><strong id="track-age"></strong><span id="track-source"></span><time id="track-epoch"></time></div>
           </div>
         </section>
 
@@ -115,6 +132,13 @@
         </section>
       </div>
 
+      <nav class="follow hud-panel" id="follow" hidden aria-label="跟踪镜头">
+        <button data-follow="track" aria-pressed="true">轨道</button>
+        <button data-follow="chase" aria-pressed="false">伴飞</button>
+        <button data-follow="window" aria-pressed="false">舷窗</button>
+        <button data-follow="ground" aria-pressed="false">地表</button>
+      </nav>
+      <div id="gap" hidden role="status">该时段没有可用根数，已保留跟踪目标</div>
       <div class="scale" aria-label="相机焦平面比例尺">
         <div><span id="scale-value"></span><span>焦平面比例尺</span></div>
         <i id="scale-line" aria-hidden="true"></i>
@@ -123,16 +147,22 @@
         <section id="history-panel" class="history-panel hud-panel" aria-label="卫星历史回放" hidden>
           <div class="history-heading">
             <span>卫星历史回放</span>
-            <label><span>跳转 UTC</span><input id="history-date" type="datetime-local" step="60"></label>
+            <label><span id="jump-zone">跳转 UTC</span><input id="history-date" aria-labelledby="jump-zone" type="datetime-local" step="60"></label>
           </div>
+          <div class="ranges">
+            <button data-span="90" aria-pressed="true">90 天</button><button data-span="7">7 天</button><button data-span="1">24 小时</button><button data-span="orbit">单圈</button>
+            <button id="prev-orbit">上一圈</button><button id="next-orbit">下一圈</button>
+          </div>
+          <canvas id="coverage" hidden aria-label="轨道根数覆盖区间"></canvas>
           <input id="history-range" type="range" min="0" max="0" value="0" step="1" aria-label="历史时间轴">
-          <div class="history-ends"><time id="history-start"></time><span>现在</span></div>
+          <div class="history-ends"><time id="history-start"></time><time id="history-end"></time></div>
+          <p id="coverage-key" hidden>青色为可回放区间 · 竖线为根数历元 · 暗区为缺失</p>
           <p id="history-error" role="status" hidden>历史档案暂时无法读取。</p>
         </section>
         <footer class="time-dock hud-panel" aria-label="观测时间控制">
           <button id="history-toggle" class="time-button" type="button" aria-expanded="false" aria-controls="history-panel">回放</button>
           <button id="play-toggle" class="play-button" type="button" aria-label="暂停时间"><i aria-hidden="true"></i><span>暂停</span></button>
-          <div class="clock"><time id="sim-time"></time> <span>UTC</span></div>
+          <div class="clock"><time id="sim-time"></time> <button id="zone" title="切换北京时间与 UTC">UTC</button></div>
           <select id="time-speed" aria-label="回放倍率" disabled>
             <option value="1">1×</option>
             <option value="60">60×</option>
@@ -143,15 +173,36 @@
           <button id="time-now" class="time-button" type="button">回到现在</button>
         </footer>
       </div>
-      <div class="navigation-hint">拖动旋转 · 滚动缩放</div>
+      <div class="navigation-hint">拖动旋转 · 滚动缩放 · H 隐藏界面</div>
     </div>
     <noscript>请开启 JavaScript 查看三维星图。</noscript>
   </main>
 
+  <dialog id="moments" aria-labelledby="moments-heading">
+    <form method="dialog"><button aria-label="关闭精彩时刻">×</button></form>
+    <small>ORBITAL ARCHIVE</small>
+    <h2 id="moments-heading">精彩时刻</h2>
+    <p>按历史根数和星历推算。选择片段从事件前开始回放。</p>
+    <div id="event-list"></div>
+  </dialog>
+  <dialog id="views-dialog" aria-labelledby="bookmark-heading">
+    <form method="dialog"><button aria-label="关闭保存和分享">×</button></form>
+    <small>OBSERVATION LOG</small>
+    <h2 id="bookmark-heading">保存和分享视角</h2>
+    <p>记录镜头和观测时刻。超出滚动档案后，卫星位置可能无法重建。</p>
+    <input id="view-link" aria-label="观测链接" readonly>
+    <div class="view-actions"><button id="copy-view">复制链接</button><button id="save-view">保存到此浏览器</button></div>
+    <div id="saved-views"></div>
+    <p id="view-feedback" role="status"></p>
+  </dialog>
   <dialog id="sources-dialog" aria-labelledby="sources-title">
     <form method="dialog"><button type="submit" aria-label="关闭数据与比例说明">×</button></form>
     <h2 id="sources-title">数据与比例</h2>
     <dl>
+      <dt>观测工具</dt>
+      <dd>地心坐标 J2000。按 H 隐藏或显示界面，按 F 切换全屏。点击时间旁的时区可切换北京时间和 UTC。电影镜头沿地球晨昏线环绕，拖动即可接管。</dd>
+      <dt>卫星视角</dt>
+      <dd>选择目标后切换伴飞、舷窗与地表。实线为过去的推算轨迹，虚线为向前推算，暗段在地影中。空间站外形与姿态为示意，未接入实时姿态遥测。极光、云层和流星是视觉模拟。</dd>
       <dt>真实距离与天体尺寸</dt>
       <dd>同一场景单位代表 1,000 km。太阳和其他行星保持实际距离，镜头在地月附近活动。目标标记采用固定屏幕尺寸，便于辨认远处天体。</dd>
       <dd><a href="https://github.com/cosinekitty/astronomy" target="_blank" rel="noopener">Astronomy Engine</a> · <a href="https://ssd.jpl.nasa.gov/planets/phys_par.html" target="_blank" rel="noopener">NASA JPL 行星参数</a></dd>
@@ -163,6 +214,6 @@
       <dd><a href="https://svs.gsfc.nasa.gov/4851/" target="_blank" rel="noopener">NASA 深空星图</a> · <a href="https://science.nasa.gov/photojournal/andromeda-galaxy/" target="_blank" rel="noopener">NASA 仙女座星系</a></dd>
     </dl>
   </dialog>
-  <script type="module" src="./orbit.js?v=11"></script>
+  <script type="module" src="./orbit.js?v=12"></script>
 </body>
 </html>

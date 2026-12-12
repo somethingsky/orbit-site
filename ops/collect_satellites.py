@@ -4,6 +4,7 @@ import argparse
 import csv
 from datetime import datetime, timedelta, timezone
 import gzip
+from http.client import HTTPException
 import io
 import json
 import math
@@ -128,6 +129,7 @@ def backfill(series, now, response_cache):
 
 
 def refresh(series, groups, feeds, attempts, now):
+    success = True
     week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
     for group, ids in groups.items():
         last = attempts.get(group)
@@ -146,10 +148,10 @@ def refresh(series, groups, feeds, attempts, now):
             add_rows(target, valid, "celestrak")
             feeds[group] = dict(time=now.isoformat(), ids=sorted({row["NORAD_CAT_ID"] for row in valid}))
             print(f"CelesTrak {group}: {len(valid)} current elements", flush=True)
-        except (ValueError, OSError) as error:
+        except (ValueError, OSError, EOFError, HTTPException, csv.Error) as error:
             print(f"CelesTrak {group}: {error}", file=sys.stderr, flush=True)
-            return False
-    return True
+            success = False
+    return success
 
 
 def collect(args, now):

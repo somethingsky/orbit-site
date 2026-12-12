@@ -34,6 +34,7 @@ const groups = {
 
 export const SATELLITES = Object.entries(groups).flatMap(([group, entries]) =>
   entries.map(([id, name, label, orbit]) => ({ id, name, label, orbit, group })));
+const byId = new Map(SATELLITES.map(object => [object.id, object]));
 
 const INPUTS = [
   'MEAN_MOTION', 'ECCENTRICITY', 'INCLINATION', 'RA_OF_ASC_NODE', 'ARG_OF_PERICENTER',
@@ -105,6 +106,20 @@ function positionInScene(position, frame) {
   return equatorialToScene(RotateVector(frame.rotation, ofDate), 1 / KM_PER_UNIT);
 }
 
+function stateAt(satrec, date, frame) {
+  const state = propagate(satrec, date);
+  if (!state?.position || !state.velocity) return null;
+  const position = positionInScene(state.position, frame);
+  const geodetic = eciToGeodetic(state.position, frame.gmst);
+  const speed = Math.hypot(state.velocity.x, state.velocity.y, state.velocity.z);
+  if (!Number.isFinite(position.lengthSq()) || !Number.isFinite(geodetic.height) || geodetic.height < 0 ||
+      !Number.isFinite(speed) || !speed) return null;
+  return {
+    position, geodetic, speed, velocityDirection: positionInScene(state.velocity, frame).normalize(),
+    period: Math.PI * 2 / satrec.no,
+  };
+}
+
 function atOrBefore(series, time) {
   let low = 0;
   let high = series.length;
@@ -140,6 +155,8 @@ export class SatelliteCatalog {
   loading = false;
   live = new Set();
   revision = 0;
+  coverageCache = new Map();
+  sampleRecords = new WeakMap();
 
   constructor(snapshot, archive, { serverOnly = false } = {}) {
     this.snapshot = snapshot ?? {};
@@ -168,6 +185,7 @@ export class SatelliteCatalog {
   }
 
   merge() {
+    this.coverageCache.clear();
     for (const group of Object.keys(groups)) {
       const bundled = new Map(validRows(group, this.snapshot[group]).map(row => [Number(row.NORAD_CAT_ID), row]));
       for (const row of validRows(group, this.cache[group].rows)) {
@@ -186,7 +204,10 @@ export class SatelliteCatalog {
         const preferArchive = server || (this.serverOnly && past?.source === 'archive');
         const usePast = past && (!paired || past.epoch > paired.epoch || (preferArchive && past.epoch === paired.epoch));
         const record = usePast ? { ...past, source: server ? 'server' : past.source } : paired;
-        if (!record) continue;
+        if (!record) {
+          this.latest.delete(id);
+          continue;
+        }
         const previous = this.latest.get(id);
         if (previous?.row !== record.row || previous.source !== record.source) this.latest.set(id, record);
       }
@@ -229,20 +250,63 @@ export class SatelliteCatalog {
     this.merge();
   }
 
+  maxAge(orbit, element, replay) {
+    const weekly = this.serverOnly && (element.source === 'server' || element.source === 'archive');
+    return weekly ? WEEKLY_ELEMENT_MAX_AGE : replay && orbit === 'LEO' ? HISTORICAL_LEO_MAX_AGE : WEEK;
+  }
+
+  elementAt(id, time, replay) {
+    const latest = this.latest.get(id);
+    let element = latest;
+    if (replay) {
+      const archived = atOrBefore(this.history.get(id) ?? [], time);
+      element = latest && latest.epoch <= time && (!archived || latest.epoch > archived.epoch) ? latest : archived;
+    }
+    if (!element || Math.abs(time - element.epoch) > this.maxAge(byId.get(id).orbit, element, replay)) return null;
+    return element;
+  }
+
+  // Half-open intervals in Unix milliseconds. Preserve every element change,
+  // including adjacent records, so the timeline can show each update.
+  coverage(id) {
+    if (this.coverageCache.has(id)) return this.coverageCache.get(id).slice();
+    const object = byId.get(id);
+    if (!object) return [];
+    const records = [...(this.history.get(id) ?? [])];
+    const latest = this.latest.get(id);
+    if (latest && (!records.length || latest.epoch > records.at(-1).epoch)) records.push(latest);
+    const spans = records.map((element, index) => {
+      const start = element.epoch;
+      const expires = start + this.maxAge(object.orbit, element, true) + 1;
+      return { start, end: Math.min(expires, records[index + 1]?.epoch ?? Infinity), epoch: start };
+    }).filter(span => span.end > span.start);
+    this.coverageCache.set(id, spans);
+    return spans.slice();
+  }
+
+  // SGP4 writes scratch values to its satrec. Never share the playback record
+  // with searches for highlights running at unrelated instants.
+  sample(id, date) {
+    if (!Number.isFinite(+date)) return null;
+    const element = this.elementAt(id, +date, true);
+    if (!element) return null;
+    let satrec = this.sampleRecords.get(element);
+    if (!satrec) {
+      satrec = json2satrec(element.row);
+      if (satrec.error || !Number.isFinite(satrec.no)) return null;
+      this.sampleRecords.set(element, satrec);
+    }
+    const instant = date instanceof Date ? date : new Date(date);
+    return stateAt(satrec, instant, frameAt(instant));
+  }
+
   update(date, replay = false) {
     this.states.clear();
     const time = +date;
     const frame = frameAt(date);
-    for (const { id, orbit } of SATELLITES) {
-      const latest = this.latest.get(id);
-      let element = latest;
-      if (replay) {
-        const archived = atOrBefore(this.history.get(id) ?? [], time);
-        element = latest && latest.epoch <= time && (!archived || latest.epoch > archived.epoch) ? latest : archived;
-      }
-      const weekly = this.serverOnly && (element?.source === 'server' || element?.source === 'archive');
-      const limit = weekly ? WEEKLY_ELEMENT_MAX_AGE : replay && orbit === 'LEO' ? HISTORICAL_LEO_MAX_AGE : WEEK;
-      if (!element || Math.abs(time - element.epoch) > limit) {
+    for (const { id } of SATELLITES) {
+      const element = this.elementAt(id, time, replay);
+      if (!element) {
         if (this.records.delete(id)) this.revision++;
         continue;
       }
@@ -257,30 +321,33 @@ export class SatelliteCatalog {
         this.records.set(id, record);
         this.revision++;
       }
-      const state = propagate(record.satrec, date);
-      if (!state?.position || !state.velocity) continue;
-      const position = positionInScene(state.position, frame);
-      const geodetic = eciToGeodetic(state.position, frame.gmst);
-      if (!Number.isFinite(position.lengthSq()) || !Number.isFinite(geodetic.height) || geodetic.height < 0) continue;
-      this.states.set(id, {
-        position, geodetic, speed: Math.hypot(state.velocity.x, state.velocity.y, state.velocity.z),
-        period: Math.PI * 2 / record.satrec.no,
-      });
+      const state = stateAt(record.satrec, date, frame);
+      if (state) this.states.set(id, state);
     }
   }
 
-  path(id, date, start, end, steps) {
+  path(id, date, start, end, steps, groundRadius = 0) {
     const record = this.records.get(id);
     const state = this.states.get(id);
     if (!record || !state) return [];
-    const frame = frameAt(date);
+    const frame = groundRadius ? null : frameAt(date);
     const points = [];
     for (let step = 0; step <= steps; step++) {
       const fraction = start + (end - start) * step / steps;
       const sample = new Date(+date + fraction * state.period * 60_000);
       const result = propagate(record.satrec, sample);
       if (!result?.position) return [];
-      const position = positionInScene(result.position, frame);
+      let position;
+      if (groundRadius) {
+        // Earth-fixed coordinates at each sample. The layer rotates this
+        // polyline with the globe at display time, including during replay.
+        const { latitude, longitude } = eciToGeodetic(result.position, gstime(sample));
+        const r = groundRadius * Math.cos(latitude);
+        position = state.position.clone().set(r * Math.cos(longitude),
+          groundRadius * Math.sin(latitude), -r * Math.sin(longitude));
+      } else {
+        position = positionInScene(result.position, frame);
+      }
       if (!Number.isFinite(position.lengthSq())) return [];
       points.push(position);
     }
